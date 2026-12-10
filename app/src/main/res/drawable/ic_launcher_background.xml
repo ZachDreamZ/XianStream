@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="432"
+    android:viewportHeight="432">
+  <group>
+    <clip-path
+        android:pathData="M0,0h432v432h-432z"/>
+    <!-- Deep Ink Background -->
+    <path
+        android:pathData="M0,0h432v432h-432z"
+        android:fillColor="#0D1214"/>
+    <!-- Subtle Jade Halo -->
+    <path
+        android:pathData="M332,216C332,280.07 280.07,332 216,332C151.93,332 100,280.07 100,216C100,151.93 151.93,100 216,100C280.07,100 332,151.93 332,216Z"
+        android:fillColor="#112924"/>
+    <!-- Imperial Jade Outer Ring -->
+    <path
+        android:pathData="M216,308C266.81,308 308,266.81 308,216C308,165.19 266.81,124 216,124C165.19,124 124,165.19 124,216C124,266.81 165.19,308 216,308ZM216,326C276.75,326 326,276.75 326,216C326,155.25 276.75,106 216,106C155.25,106 106,155.25 106,216C106,276.75 155.25,326 216,326Z"
+        android:fillColor="#1F9D78"
+        android:fillType="evenOdd"/>
+    <!-- Antique Gold Inner Hairline Ring -->
+    <path
+        android:pathData="M216,298C261.29,298 298,261.29 298,216C298,170.71 261.29,134 216,134C170.71,134 134,170.71 134,216C134,261.29 170.71,298 216,298ZM216,303C264.05,303 303,264.05 303,216C303,167.95 264.05,129 216,129C167.95,129 129,167.95 129,216C129,264.05 167.95,303 216,303Z"
+        android:fillColor="#E8C06A"
+        android:fillType="evenOdd"/>
+  </group>
+</vector>

@@ -1,0 +1,367 @@
+package eu.kanade.tachiyomi.ui.player
+
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.CreationExtras
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ViewModelAssistedFactoryKey
+import eu.kanade.domain.chapter.model.toSChapter
+import eu.kanade.tachiyomi.source.VideoSource
+import eu.kanade.tachiyomi.source.model.SubtitleTrack
+import eu.kanade.tachiyomi.source.model.Video
+import eu.kanade.tachiyomi.source.online.HttpSource
+import eu.kanade.tachiyomi.ui.player.engine.ConnectionPreWarmer
+import eu.kanade.tachiyomi.ui.player.engine.IdmOfflineVideoDownloader
+import eu.kanade.tachiyomi.ui.player.engine.VideoCacheManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import logcat.LogPriority
+import tachiyomi.core.common.storage.extension
+import tachiyomi.core.common.storage.nameWithoutExtension
+import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
+import tachiyomi.domain.chapter.interactor.UpdateChapter
+import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.chapter.model.ChapterUpdate
+import tachiyomi.domain.chapter.service.getChapterSort
+import tachiyomi.domain.history.interactor.UpsertHistory
+import tachiyomi.domain.history.model.HistoryUpdate
+import tachiyomi.domain.manga.interactor.GetManga
+import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.source.service.SourceManager
+import tachiyomi.source.local.LocalSource
+import tachiyomi.source.local.io.Format
+import tachiyomi.source.local.io.VideoFile
+import kotlin.time.Clock
+
+@AssistedInject
+class DonghuaPlayerViewModel(
+    @Assisted savedState: SavedStateHandle,
+    private val sourceManager: SourceManager,
+    private val getManga: GetManga,
+    private val getChaptersByMangaId: GetChaptersByMangaId,
+    private val updateChapter: UpdateChapter,
+    private val upsertHistory: UpsertHistory,
+    private val videoCacheManager: VideoCacheManager,
+    private val offlineDownloader: IdmOfflineVideoDownloader,
+    private val connectionPreWarmer: ConnectionPreWarmer,
+) : ViewModel() {
+
+    @AssistedFactory
+    @ViewModelAssistedFactoryKey(DonghuaPlayerViewModel::class)
+    @ContributesIntoMap(AppScope::class)
+    fun interface Factory : ViewModelAssistedFactory {
+        override fun create(extras: CreationExtras): DonghuaPlayerViewModel {
+            return create(extras.createSavedStateHandle())
+        }
+
+        fun create(@Assisted savedState: SavedStateHandle): DonghuaPlayerViewModel
+    }
+
+    private val mangaId: Long = savedState.get<Long>(EXTRA_MANGA_ID) ?: -1L
+    private val initialChapterId: Long = savedState.get<Long>(EXTRA_CHAPTER_ID) ?: -1L
+
+    private val _state = MutableStateFlow(State())
+    val state = _state.asStateFlow()
+
+    val offlineTasks = offlineDownloader.tasks
+
+    private var episodeList: List<Chapter> = emptyList()
+    private var sessionStartMs: Long = System.currentTimeMillis()
+    private var prebufferedNextEpisodeId: Long? = null
+
+    init {
+        loadInitial()
+    }
+
+    private fun loadInitial() {
+        viewModelScope.launch {
+            _state.update { it.copy(isLoading = true, errorMessage = null) }
+            val donghua = withContext(Dispatchers.IO) { getManga.await(mangaId) }
+            if (donghua == null) {
+                _state.update { it.copy(isLoading = false, errorMessage = "Donghua entry not found.") }
+                return@launch
+            }
+
+            val chapters = withContext(Dispatchers.IO) {
+                getChaptersByMangaId.await(donghua.id)
+                    .sortedWith(getChapterSort(donghua, sortDescending = false))
+            }
+            episodeList = chapters
+
+            val targetEpisode = chapters.firstOrNull { it.id == initialChapterId }
+                ?: chapters.firstOrNull { !it.read }
+                ?: chapters.firstOrNull()
+
+            if (targetEpisode == null) {
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        donghua = donghua,
+                        episodes = chapters,
+                        errorMessage = "No episodes available for this donghua.",
+                    )
+                }
+                return@launch
+            }
+
+            loadEpisode(donghua, targetEpisode)
+        }
+    }
+
+    fun playEpisodeByOffset(offset: Int) {
+        val current = _state.value.currentEpisode ?: return
+        val donghua = _state.value.donghua ?: return
+        val currentIndex = episodeList.indexOfFirst { it.id == current.id }
+        val nextIndex = currentIndex + offset
+        if (nextIndex in episodeList.indices) {
+            viewModelScope.launch {
+                loadEpisode(donghua, episodeList[nextIndex])
+            }
+        }
+    }
+
+    fun playEpisode(episode: Chapter) {
+        val donghua = _state.value.donghua ?: return
+        viewModelScope.launch {
+            loadEpisode(donghua, episode)
+        }
+    }
+
+    fun downloadCurrentEpisodeOffline() {
+        val donghua = _state.value.donghua ?: return
+        val episode = _state.value.currentEpisode ?: return
+        val activeVideo = _state.value.activeVideo ?: return
+        offlineDownloader.startDownload(
+            episodeId = episode.id,
+            donghuaTitle = donghua.title,
+            episodeName = episode.name,
+            video = activeVideo,
+        )
+    }
+
+    fun pauseCurrentEpisodeDownload() {
+        val episode = _state.value.currentEpisode ?: return
+        offlineDownloader.pauseDownload(episode.id)
+    }
+
+    fun isEpisodeDownloaded(episodeId: Long): Boolean = offlineDownloader.isDownloaded(episodeId)
+
+    /**
+     * Triggered when playback crosses 75% of the current episode.
+     * Pre-caches the start of the next episode into SimpleCache for 0 ms transition.
+     */
+    fun triggerNextEpisodePrebufferIfNeeded() {
+        val current = _state.value.currentEpisode ?: return
+        val donghua = _state.value.donghua ?: return
+        val currentIndex = episodeList.indexOfFirst { it.id == current.id }
+        val nextEpisode = episodeList.getOrNull(currentIndex + 1) ?: return
+        if (prebufferedNextEpisodeId == nextEpisode.id) return
+        if (offlineDownloader.isDownloaded(nextEpisode.id)) return
+        prebufferedNextEpisodeId = nextEpisode.id
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val nextVideos = connectionPreWarmer.getCachedVideos(nextEpisode.id)
+                ?: resolveVideosForEpisode(donghua, nextEpisode).also {
+                    connectionPreWarmer.putCachedVideos(nextEpisode.id, it)
+                }
+            nextVideos.firstOrNull()?.let { video ->
+                videoCacheManager.prebufferNextEpisode(video, prebufferBytes = 24L * 1024L * 1024L)
+            }
+        }
+    }
+
+    fun selectVideoQuality(index: Int) {
+        val videos = _state.value.videos
+        if (index in videos.indices) {
+            _state.update { it.copy(selectedVideoIndex = index) }
+        }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        _state.update { it.copy(playbackSpeed = speed) }
+    }
+
+    private suspend fun loadEpisode(donghua: Manga, episode: Chapter) {
+        val index = episodeList.indexOfFirst { it.id == episode.id }
+        sessionStartMs = System.currentTimeMillis()
+        _state.update {
+            it.copy(
+                isLoading = true,
+                errorMessage = null,
+                donghua = donghua,
+                episodes = episodeList,
+                currentEpisode = episode,
+                hasPreviousEpisode = index > 0,
+                hasNextEpisode = index >= 0 && index < episodeList.lastIndex,
+                resumePositionMs = (episode.lastPageRead.coerceAtLeast(0)) * 1000L,
+            )
+        }
+
+        // Priority 1: Play instantaneously from IDM Offline storage if already downloaded
+        val offlineVideo = withContext(Dispatchers.IO) {
+            offlineDownloader.getDownloadedVideo(episode.id)
+        }
+        val resolvedVideos = if (offlineVideo != null) {
+            listOf(offlineVideo)
+        } else {
+            connectionPreWarmer.getCachedVideos(episode.id) ?: withContext(Dispatchers.IO) {
+                resolveVideosForEpisode(donghua, episode).also { list ->
+                    connectionPreWarmer.putCachedVideos(episode.id, list)
+                }
+            }
+        }
+
+        if (resolvedVideos.isEmpty()) {
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    videos = emptyList(),
+                    isPlayingOffline = false,
+                    errorMessage = "No playable video stream found for ${episode.name}. " +
+                        "Add a local video file (.mp4/.mkv/.webm/.m3u8) or a donghua video extension.",
+                )
+            }
+        } else {
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    videos = resolvedVideos,
+                    selectedVideoIndex = 0,
+                    isPlayingOffline = offlineVideo != null,
+                    errorMessage = null,
+                )
+            }
+        }
+    }
+
+    private suspend fun resolveVideosForEpisode(donghua: Manga, episode: Chapter): List<Video> {
+        return try {
+            val source = sourceManager.get(donghua.source) ?: return emptyList()
+            val sChapter = episode.toSChapter()
+
+            when (source) {
+                is LocalSource -> {
+                    val format = source.getFormat(sChapter)
+                    if (format is Format.Video) {
+                        val subtitles = VideoFile.findSidecarSubtitles(format.file).map { sub ->
+                            SubtitleTrack(
+                                url = sub.uri.toString(),
+                                lang = sub.nameWithoutExtension?.substringAfterLast('.', "Sub") ?: "Sub",
+                            )
+                        }
+                        val ext = format.file.extension?.uppercase() ?: "LOCAL"
+                        listOf(
+                            Video(
+                                url = format.file.uri.toString(),
+                                quality = "Local ($ext)",
+                                videoUrl = format.file.uri.toString(),
+                                subtitleTracks = subtitles,
+                            ),
+                        )
+                    } else {
+                        emptyList()
+                    }
+                }
+                is VideoSource -> source.getVideoList(sChapter)
+                else -> {
+                    val headers = (source as? HttpSource)?.headers
+                    if (isDirectVideoUrl(sChapter.url)) {
+                        listOf(Video(url = sChapter.url, quality = "Direct Stream", videoUrl = sChapter.url, headers = headers))
+                    } else {
+                        source.getPageList(sChapter)
+                            .mapNotNull { page ->
+                                val candidate = page.imageUrl?.takeIf { it.isNotBlank() } ?: page.url
+                                candidate.takeIf { isDirectVideoUrl(it) }
+                            }
+                            .mapIndexed { idx, url ->
+                                Video(
+                                    url = url,
+                                    quality = "Stream ${idx + 1}",
+                                    videoUrl = url,
+                                    headers = headers,
+                                )
+                            }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, e) { "Failed to resolve donghua video for ${episode.name}" }
+            emptyList()
+        }
+    }
+
+    fun saveWatchProgress(positionMs: Long, durationMs: Long) {
+        val episode = _state.value.currentEpisode ?: return
+        val secondsWatched = (positionMs / 1000L).toInt().coerceAtLeast(0)
+        val isCompleted = durationMs > 0L && positionMs >= (durationMs * WATCHED_THRESHOLD).toLong()
+        val sessionDuration = (System.currentTimeMillis() - sessionStartMs).coerceAtLeast(0L)
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                updateChapter.await(
+                    ChapterUpdate(episode.id) {
+                        lastPageRead = if (isCompleted) 0 else secondsWatched
+                        if (isCompleted) {
+                            read = true
+                        }
+                    },
+                )
+                upsertHistory.await(
+                    HistoryUpdate(
+                        chapterId = episode.id,
+                        readAt = Clock.System.now(),
+                        sessionReadDuration = sessionDuration,
+                    ),
+                )
+            } catch (e: Exception) {
+                logcat(LogPriority.ERROR, e) { "Failed to save donghua watch progress" }
+            }
+        }
+    }
+
+    private fun isDirectVideoUrl(url: String): Boolean {
+        val lower = url.lowercase().substringBefore('?')
+        return VIDEO_URL_EXTENSIONS.any { lower.endsWith(it) } ||
+            lower.contains(".m3u8") ||
+            lower.contains(".mpd")
+    }
+
+    @Immutable
+    data class State(
+        val isLoading: Boolean = true,
+        val donghua: Manga? = null,
+        val episodes: List<Chapter> = emptyList(),
+        val currentEpisode: Chapter? = null,
+        val videos: List<Video> = emptyList(),
+        val selectedVideoIndex: Int = 0,
+        val playbackSpeed: Float = 1.0f,
+        val resumePositionMs: Long = 0L,
+        val hasPreviousEpisode: Boolean = false,
+        val hasNextEpisode: Boolean = false,
+        val isPlayingOffline: Boolean = false,
+        val errorMessage: String? = null,
+    ) {
+        val activeVideo: Video?
+            get() = videos.getOrNull(selectedVideoIndex)
+    }
+
+    companion object {
+        const val EXTRA_MANGA_ID = "manga"
+        const val EXTRA_CHAPTER_ID = "chapter"
+        private const val WATCHED_THRESHOLD = 0.85
+        private val VIDEO_URL_EXTENSIONS = listOf(".mp4", ".m3u8", ".mpd", ".mkv", ".webm", ".mov", ".m4v", ".ts")
+    }
+}
