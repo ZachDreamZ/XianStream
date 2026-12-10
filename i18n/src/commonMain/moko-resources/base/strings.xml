@@ -945,7 +945,7 @@
     <string name="label_titles_section">Entries</string>
     <string name="label_titles_in_global_update">In global update</string>
     <string name="label_total_chapters">Total</string>
-    <string name="label_read_chapters">Read</string>
+    <string name="label_read_chapters">Watched</string>
     <string name="label_tracker_section">Trackers</string>
     <string name="label_tracked_titles">Tracked entries</string>
     <string name="label_mean_score">Mean score</string>

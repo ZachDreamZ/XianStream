@@ -26,6 +26,7 @@ permissions:
 
 env:
   ORG_GRADLE_JVMARGS: "-Xmx6g -XX:+UseParallelGC -Dfile.encoding=UTF-8"
+  GRADLE_OPTS: "-Dorg.gradle.vfs.watch=false -Dkotlin.daemon.jvmargs=-Xmx3g"
 
 jobs:
   checks:

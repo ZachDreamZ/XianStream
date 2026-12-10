@@ -10,6 +10,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import eu.kanade.presentation.more.settings.Preference
+import eu.kanade.tachiyomi.ui.player.engine.SmartSkipController
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationPreferences
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -145,6 +146,7 @@ data object SettingsReaderScreen : SearchableSettings {
 
     @Composable
     private fun getQualityAndBufferGroup(prefs: VideoOptimizationPreferences): Preference.PreferenceGroup {
+        val context = LocalContext.current
         return Preference.PreferenceGroup(
             title = "Lossless Quality & Zero-Buffer Control",
             preferenceItems = listOf(
@@ -179,6 +181,26 @@ data object SettingsReaderScreen : SearchableSettings {
                         120 to "120 seconds",
                     ),
                     title = "Skip OP / Intro duration",
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = prefs.autoSkipIntro,
+                    title = "Universal Auto-Skip OP",
+                    subtitle = "Automatically skips intros using per-series learned timestamps",
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = prefs.autoPlayNextEpisode,
+                    title = "Auto-Play Next Episode",
+                    subtitle = "Shows a 5-second Up Next card and launches the next episode",
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = prefs.subtitleGoldAccent,
+                    title = "Jade Gold subtitles",
+                    subtitle = "Renders captions in high-contrast Xianxia Gold over bright VFX",
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = "Reset learned intro timestamps",
+                    subtitle = "Clears per-series Skip OP memory for all donghua",
+                    onClick = { SmartSkipController.clearAllLearnedOps(context) },
                 ),
             ),
         )

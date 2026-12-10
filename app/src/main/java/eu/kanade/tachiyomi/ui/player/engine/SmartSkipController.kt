@@ -29,12 +29,14 @@ enum class SleepTimerPreset(val label: String, val durationMs: Long) {
 }
 
 /**
- * Universal Donghua OP/ED Skip & Sleep Timer engine for [eu.kanade.tachiyomi.ui.player.DonghuaPlayerActivity].
+ * Universal Donghua OP/ED Skip, Timestamp Formatting & Sleep Timer engine for XianStream.
  *
- * Works across any source or local video without requiring external databases:
+ * Works across any source or local video without requiring external APIs:
  * 1. Per-series learned OP memory: tapping "Skip OP" on Episode 1 stores the series' exact
  *    OP start timestamp & skip duration so Episodes 2+ auto-skip cleanly.
- * 2. Universal episode-length gated heuristic fallback ([3s..180s] on episodes >= 4 min).
+ * 2. Level-triggered window resolution: fires both when crossing the OP start AND when
+ *    toggling Auto-OP ON mid-intro, landing cleanly at `opStartMs + skipSeconds` without overshooting.
+ * 3. Universal episode-length gated heuristic fallback ([3s..180s] on episodes >= 4 min).
  */
 object SmartSkipController {
 
@@ -43,7 +45,6 @@ object SmartSkipController {
     private const val OP_WINDOW_END_MS = 180_000L
     private const val ED_WINDOW_BEFORE_END_MS = 90_000L
     private const val FADE_OUT_WINDOW_MS = 5_000L
-    private const val LEARNED_WINDOW_TOLERANCE_MS = 12_000L
 
     fun recordSeriesOp(
         context: Context,
@@ -68,20 +69,52 @@ object SmartSkipController {
         return LearnedOpWindow(startMs = start, skipSeconds = skip)
     }
 
-    /** Returns true when auto-skip should fire automatically for the current playback position. */
-    fun shouldAutoSkipOp(
+    fun clearAllLearnedOps(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .apply()
+    }
+
+    /**
+     * Resolves the exact target seek position (ms) when Auto-Skip OP should trigger, or null.
+     * Level-triggered inside `[startMs .. opEndMs - 3s]` so toggling Auto-OP ON mid-intro
+     * jumps directly to `opEndMs` without overshooting.
+     */
+    fun resolveAutoSkipTargetMs(
         positionMs: Long,
         durationMs: Long,
         opAlreadySkipped: Boolean,
         learnedWindow: LearnedOpWindow?,
-    ): Boolean {
-        if (opAlreadySkipped || durationMs < 240_000L) return false
+        fallbackSkipSeconds: Int,
+    ): Long? {
+        if (opAlreadySkipped || durationMs < 240_000L) return null
         return if (learnedWindow != null) {
             val low = (learnedWindow.startMs - 1_500L).coerceAtLeast(1_500L)
-            val high = learnedWindow.startMs + LEARNED_WINDOW_TOLERANCE_MS
-            positionMs in low..high
+            val opEnd = (learnedWindow.startMs + learnedWindow.skipSeconds * 1000L)
+                .coerceAtMost(durationMs)
+            val high = (opEnd - 3_000L).coerceAtLeast(low + 5_000L)
+            if (positionMs in low..high) opEnd else null
         } else {
-            positionMs in OP_WINDOW_START_MS..OP_WINDOW_END_MS
+            if (positionMs in OP_WINDOW_START_MS..OP_WINDOW_END_MS) {
+                (positionMs + fallbackSkipSeconds.coerceIn(15, 180) * 1000L)
+                    .coerceAtMost(durationMs)
+            } else {
+                null
+            }
+        }
+    }
+
+    /** Formats seconds watched into clean video timestamp ("3:44" or "1:02:15") instead of "Page: 224". */
+    fun formatVideoTimestamp(totalSeconds: Long): String {
+        val safe = totalSeconds.coerceAtLeast(0L)
+        val hours = safe / 3600L
+        val mins = (safe % 3600L) / 60L
+        val secs = safe % 60L
+        return if (hours > 0L) {
+            "%d:%02d:%02d".format(hours, mins, secs)
+        } else {
+            "%d:%02d".format(mins, secs)
         }
     }
 

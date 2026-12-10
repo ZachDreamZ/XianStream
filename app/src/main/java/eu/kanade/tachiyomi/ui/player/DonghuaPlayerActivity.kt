@@ -309,6 +309,11 @@ class DonghuaPlayerActivity : BaseActivity() {
             )
         }
         var autoSkipEnabled by remember { mutableStateOf(videoPrefs.autoSkipIntro.get()) }
+        var autoPlayNextEnabled by remember { mutableStateOf(videoPrefs.autoPlayNextEpisode.get()) }
+        var showCinemaSettings by remember { mutableStateOf(false) }
+        var undoSkipPositionMs by remember { mutableStateOf<Long?>(null) }
+        var skipIntroSecState by remember { mutableIntStateOf(skipIntroSec) }
+        var subtitleGoldState by remember { mutableStateOf(videoPrefs.subtitleGoldAccent.get()) }
         val learnedOpWindow = remember(state.donghua?.id, opSkippedForEpisode) {
             SmartSkipController.getLearnedSeriesOp(this@DonghuaPlayerActivity, state.donghua?.id)
         }
@@ -344,7 +349,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                             sleepDeadlineMs = 0L
                             player.pause()
                             gestureBanner = "🌙 Sleep Timer: Episode Finished"
-                        } else if (state.hasNextEpisode) {
+                        } else if (state.hasNextEpisode && autoPlayNextEnabled) {
                             autoNextCountdown = 5
                         }
                     }
@@ -375,23 +380,37 @@ class DonghuaPlayerActivity : BaseActivity() {
             }
         }
 
-        // Universal Auto-Skip OP (uses per-series learned timestamp when available)
-        LaunchedEffect(currentPositionMs, durationMs, opSkippedForEpisode, autoSkipEnabled, learnedOpWindow) {
-            if (autoSkipEnabled &&
-                SmartSkipController.shouldAutoSkipOp(
-                    positionMs = currentPositionMs,
-                    durationMs = durationMs,
-                    opAlreadySkipped = opSkippedForEpisode,
-                    learnedWindow = learnedOpWindow,
-                )
-            ) {
+        // Universal Auto-Skip OP (level-triggered inside learned or default OP window)
+        LaunchedEffect(
+            currentPositionMs,
+            durationMs,
+            opSkippedForEpisode,
+            autoSkipEnabled,
+            learnedOpWindow,
+            skipIntroSecState,
+        ) {
+            if (!autoSkipEnabled) return@LaunchedEffect
+            val targetMs = SmartSkipController.resolveAutoSkipTargetMs(
+                positionMs = currentPositionMs,
+                durationMs = durationMs,
+                opAlreadySkipped = opSkippedForEpisode,
+                learnedWindow = learnedOpWindow,
+                fallbackSkipSeconds = skipIntroSecState,
+            )
+            if (targetMs != null) {
                 opSkippedForEpisode = true
-                val skipSec = learnedOpWindow?.skipSeconds
-                    ?: videoPrefs.skipIntroSeconds.get().coerceIn(15, 180)
-                val targetMs = (player.currentPosition + skipSec * 1000L).coerceAtMost(durationMs.coerceAtLeast(0L))
+                undoSkipPositionMs = player.currentPosition
                 player.seekTo(targetMs)
                 val sourceTag = if (learnedOpWindow != null) "Learned" else "Auto"
-                gestureBanner = "⚡ $sourceTag-Skipped OP (+${skipSec}s)"
+                gestureBanner = "⚡ $sourceTag-Skipped OP"
+            }
+        }
+
+        // Auto-clear Undo Skip pill after 4 seconds
+        LaunchedEffect(undoSkipPositionMs) {
+            if (undoSkipPositionMs != null) {
+                delay(4_000L)
+                undoSkipPositionMs = null
             }
         }
 
@@ -717,6 +736,19 @@ class DonghuaPlayerActivity : BaseActivity() {
 
                     Surface(
                         shape = RoundedCornerShape(18.dp),
+                        color = if (showCinemaSettings) Color(0xDD0F6B50) else Color(0xCC0B1211),
+                        modifier = Modifier.clickable { showCinemaSettings = !showCinemaSettings },
+                    ) {
+                        Text(
+                            text = "⚙ Cinema",
+                            color = if (showCinemaSettings) Color(0xFFE8C06A) else Color(0xFFA9C4BE),
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
                         color = if (sleepPreset == SleepTimerPreset.OFF) Color(0xCC0B1211) else Color(0xDD0F6B50),
                         modifier = Modifier.clickable {
                             val next = sleepPreset.next()
@@ -783,7 +815,39 @@ class DonghuaPlayerActivity : BaseActivity() {
                 }
             }
 
-            // Auto-Play Next Episode Countdown Card
+            // 4-Second Undo Skip OP Pill
+            AnimatedVisibility(
+                visible = undoSkipPositionMs != null && !isLocked,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 24.dp, bottom = if (controlsVisible) 112.dp else 28.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color(0xEE0B1211),
+                    modifier = Modifier.clickable {
+                        val rewindTo = undoSkipPositionMs ?: return@clickable
+                        undoSkipPositionMs = null
+                        player.seekTo(rewindTo)
+                        gestureBanner = "↩ Rewound to OP"
+                    },
+                ) {
+                    Text(
+                        text = "↩ Undo OP Skip",
+                        color = Color(0xFF5EEAD4),
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    )
+                }
+            }
+
+            // Netflix-Style Up Next Episode Countdown Card
+            val nextEpisodeTitle = remember(state.episodes, state.currentEpisode) {
+                val idx = state.episodes.indexOfFirst { it.id == state.currentEpisode?.id }
+                if (idx >= 0 && idx + 1 < state.episodes.size) state.episodes[idx + 1].name else "Next Episode"
+            }
             AnimatedVisibility(
                 visible = autoNextCountdown > 0 && state.hasNextEpisode,
                 enter = fadeIn(),
@@ -793,18 +857,26 @@ class DonghuaPlayerActivity : BaseActivity() {
                     .padding(24.dp),
             ) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0xEE141C1F),
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xF20B1211),
                 ) {
                     Column(
                         modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "Next Episode in ${autoNextCountdown}s",
-                            color = MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.titleMedium,
+                            text = "UP NEXT · ${autoNextCountdown}s",
+                            color = Color(0xFFE8C06A),
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = nextEpisodeTitle,
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
@@ -817,10 +889,107 @@ class DonghuaPlayerActivity : BaseActivity() {
                                     contentColor = MaterialTheme.colorScheme.onPrimary,
                                 ),
                             ) {
-                                Text("Play Now ▶")
+                                Text("▶ Play Next")
                             }
                             OutlinedButton(onClick = { autoNextCountdown = 0 }) {
                                 Text("Cancel", color = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Crunchyroll-Style In-Player Cinema Settings Overlay
+            AnimatedVisibility(
+                visible = showCinemaSettings && !isLocked,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 20.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xF50B1211),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = "Cinema Settings",
+                                color = Color(0xFF5EEAD4),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "✕",
+                                color = Color(0xFFA9C4BE),
+                                modifier = Modifier
+                                    .clickable { showCinemaSettings = false }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(60, 85, 90, 120).forEach { sec ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (skipIntroSecState == sec) Color(0xDD0F6B50) else Color(0xFF141C1F),
+                                    modifier = Modifier.clickable {
+                                        skipIntroSecState = sec
+                                        videoPrefs.skipIntroSeconds.set(sec)
+                                        gestureBanner = "⏩ Skip OP set to ${sec}s"
+                                    },
+                                ) {
+                                    Text(
+                                        text = "OP ${sec}s",
+                                        color = if (skipIntroSecState == sec) Color(0xFFE8C06A) else Color.White,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (subtitleGoldState) Color(0xDD0F6B50) else Color(0xFF141C1F),
+                                modifier = Modifier.clickable {
+                                    subtitleGoldState = !subtitleGoldState
+                                    videoPrefs.subtitleGoldAccent.set(subtitleGoldState)
+                                    gestureBanner = if (subtitleGoldState) {
+                                        "Subtitles: Jade Gold"
+                                    } else {
+                                        "Subtitles: White"
+                                    }
+                                },
+                            ) {
+                                Text(
+                                    text = if (subtitleGoldState) "Subs: Gold" else "Subs: White",
+                                    color = if (subtitleGoldState) Color(0xFFE8C06A) else Color.White,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (autoPlayNextEnabled) Color(0xDD0F6B50) else Color(0xFF141C1F),
+                                modifier = Modifier.clickable {
+                                    autoPlayNextEnabled = !autoPlayNextEnabled
+                                    videoPrefs.autoPlayNextEpisode.set(autoPlayNextEnabled)
+                                    gestureBanner = if (autoPlayNextEnabled) "Up Next: ON" else "Up Next: OFF"
+                                },
+                            ) {
+                                Text(
+                                    text = if (autoPlayNextEnabled) "Up Next: ON" else "Up Next: OFF",
+                                    color = if (autoPlayNextEnabled) Color(0xFF5EEAD4) else Color.White,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
                             }
                         }
                     }
