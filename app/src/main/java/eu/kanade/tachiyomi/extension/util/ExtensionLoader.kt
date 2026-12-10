@@ -42,15 +42,15 @@ import java.io.IOException
  */
 internal object ExtensionLoader {
 
-    private const val EXTENSION_FEATURE = "tachiyomi.extension"
-    private const val METADATA_SOURCE_CLASS = "tachiyomi.extension.class"
-    private const val METADATA_SOURCE_FACTORY = "tachiyomi.extension.factory"
+    private const val EXTENSION_FEATURE = "xianstream.extension"
+    private const val METADATA_SOURCE_CLASS = "xianstream.extension.class"
+    private const val METADATA_SOURCE_FACTORY = "xianstream.extension.factory"
 
-    private const val METADATA_NAME = "tachiyomix.name"
-    private const val METADATA_EXTENSION_LIB = "tachiyomix.extensionLib"
-    private const val METADATA_CONTENT_WARNING = "tachiyomix.contentWarning"
+    private const val METADATA_NAME = "xianstream.name"
+    private const val METADATA_EXTENSION_LIB = "xianstream.extensionLib"
+    private const val METADATA_CONTENT_WARNING = "xianstream.contentWarning"
 
-    val SUPPORTED_LIB_VERSIONS = listOf(1.6)
+    val SUPPORTED_LIB_VERSIONS = listOf(2.0)
 
     @Suppress("DEPRECATION")
     private val PACKAGE_FLAGS = PackageManager.GET_CONFIGURATIONS or
