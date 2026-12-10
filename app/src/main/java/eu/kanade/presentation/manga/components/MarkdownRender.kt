@@ -78,10 +78,13 @@ fun MarkdownRender(
     annotator: MarkdownAnnotator = remember { markdownAnnotator() },
     loadImages: Boolean = true,
 ) {
+    val normalizedContent = remember(content) { normalizeHtmlToMarkdown(content) }
     Markdown(
         // rememberMarkdownState parses again in the background even when it already parsed immediately, and its
         // new result recomposes the whole content a second time
-        state = remember(content, flavour) { parseMarkdown(content = content, flavour = flavour) },
+        state = remember(normalizedContent, flavour) {
+            parseMarkdown(content = normalizedContent, flavour = flavour)
+        },
         annotator = annotator,
         colors = getMarkdownColors(),
         typography = getMarkdownTypography(),
@@ -288,3 +291,98 @@ private class SimpleMarkdownMarkerProcessor(
 }
 
 val DISALLOWED_MARKDOWN_TYPES = arrayOf(HTML_TAG)
+
+private val HTML_DETECT_REGEX = Regex(
+    """<(?:a|br|p|ul|ol|li|b|strong|i|em|code|div|span|h[1-6])|&(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[0-9a-fA-F]+);""",
+    RegexOption.IGNORE_CASE,
+)
+private val ORIGIN_REGEX = Regex("""https?://[^/\s"'<>]+""", RegexOption.IGNORE_CASE)
+private val ANCHOR_REGEX = Regex(
+    """<a\s+[^>]*href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>""",
+    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+)
+private val LIST_ITEM_REGEX = Regex(
+    """<li[^>]*>(.*?)</li>""",
+    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+)
+private val LIST_WRAPPER_REGEX = Regex("""</?(?:ul|ol)[^>]*>""", RegexOption.IGNORE_CASE)
+private val BR_REGEX = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
+private val BLOCK_BREAK_REGEX = Regex("""</?(?:p|div)[^>]*>""", RegexOption.IGNORE_CASE)
+private val BOLD_REGEX = Regex(
+    """<(?:b|strong)[^>]*>(.*?)</(?:b|strong)>""",
+    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+)
+private val ITALIC_REGEX = Regex(
+    """<(?:i|em)[^>]*>(.*?)</(?:i|em)>""",
+    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+)
+private val CODE_REGEX = Regex(
+    """<code[^>]*>(.*?)</code>""",
+    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+)
+private val ANY_HTML_TAG_REGEX = Regex("""</?[a-zA-Z][^>]*>""")
+private val NUMERIC_ENTITY_REGEX = Regex("""&#(x?[0-9a-fA-F]+);""")
+private val MULTI_NEWLINE_REGEX = Regex("\n{3,}")
+
+internal fun normalizeHtmlToMarkdown(raw: String): String {
+    if (!HTML_DETECT_REGEX.containsMatchIn(raw)) return raw
+
+    val baseOrigin = ORIGIN_REGEX.find(raw)?.value
+    var text = raw
+
+    text = ANCHOR_REGEX.replace(text) { match ->
+        val rawHref = decodeHtmlEntities(match.groupValues[1].trim())
+        val label = decodeHtmlEntities(ANY_HTML_TAG_REGEX.replace(match.groupValues[2], "")).trim()
+        val resolvedUrl = when {
+            rawHref.startsWith("http://", ignoreCase = true) ||
+                rawHref.startsWith("https://", ignoreCase = true) -> rawHref
+            rawHref.startsWith("//") -> "https:$rawHref"
+            rawHref.startsWith("/") && baseOrigin != null -> "$baseOrigin$rawHref"
+            else -> null
+        }
+        val display = label.ifEmpty { resolvedUrl ?: rawHref }
+        if (resolvedUrl != null) {
+            "[$display]($resolvedUrl)"
+        } else {
+            display
+        }
+    }
+
+    text = LIST_ITEM_REGEX.replace(text) { match ->
+        val item = match.groupValues[1].trim()
+        "\n- $item"
+    }
+    text = LIST_WRAPPER_REGEX.replace(text, "\n")
+    text = BR_REGEX.replace(text, "\n")
+    text = BLOCK_BREAK_REGEX.replace(text, "\n\n")
+    text = BOLD_REGEX.replace(text) { "**${it.groupValues[1].trim()}**" }
+    text = ITALIC_REGEX.replace(text) { "*${it.groupValues[1].trim()}*" }
+    text = CODE_REGEX.replace(text) { "`${it.groupValues[1].trim()}`" }
+    text = ANY_HTML_TAG_REGEX.replace(text, "")
+    text = decodeHtmlEntities(text)
+    text = MULTI_NEWLINE_REGEX.replace(text, "\n\n")
+
+    return text.trim()
+}
+
+private fun decodeHtmlEntities(input: String): String {
+    var out = input
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&nbsp;", " ")
+
+    out = NUMERIC_ENTITY_REGEX.replace(out) { match ->
+        val code = match.groupValues[1]
+        val value = if (code.startsWith("x", ignoreCase = true)) {
+            code.substring(1).toIntOrNull(16)
+        } else {
+            code.toIntOrNull(10)
+        }
+        value?.toChar()?.toString() ?: match.value
+    }
+    return out
+}
