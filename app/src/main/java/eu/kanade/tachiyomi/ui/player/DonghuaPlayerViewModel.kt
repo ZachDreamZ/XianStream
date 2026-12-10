@@ -279,7 +279,14 @@ class DonghuaPlayerViewModel(
                 else -> {
                     val headers = (source as? HttpSource)?.headers
                     if (isDirectVideoUrl(sChapter.url)) {
-                        listOf(Video(url = sChapter.url, quality = "Direct Stream", videoUrl = sChapter.url, headers = headers))
+                        listOf(
+                            Video(
+                                url = sChapter.url,
+                                quality = "Direct Stream",
+                                videoUrl = sChapter.url,
+                                headers = headers,
+                            ),
+                        )
                     } else {
                         source.getPageList(sChapter)
                             .mapNotNull { page ->
