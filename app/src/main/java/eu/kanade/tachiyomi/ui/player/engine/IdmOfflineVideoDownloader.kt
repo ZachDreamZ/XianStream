@@ -217,7 +217,15 @@ class IdmOfflineVideoDownloader(
                 } catch (_: CancellationException) {
                     _tasks.update { map ->
                         val current = map[episodeId] ?: return@update map
-                        map + (episodeId to current.copy(status = OfflineDownloadStatus.PAUSED, speedBytesPerSec = 0L, activeConnections = 0))
+                        map +
+                            (
+                                episodeId to
+                                    current.copy(
+                                        status = OfflineDownloadStatus.PAUSED,
+                                        speedBytesPerSec = 0L,
+                                        activeConnections = 0,
+                                    )
+                                )
                     }
                 } catch (e: Throwable) {
                     logcat(LogPriority.ERROR, e) { "IDM offline download failed for episode $episodeId" }
@@ -270,7 +278,15 @@ class IdmOfflineVideoDownloader(
 
         if (totalSize == null || totalSize <= chunkSize) {
             // Single-stream fallback for servers without byte-range support
-            return@coroutineScope downloadSingleStream(episodeId, donghuaTitle, episodeName, url, headers, partFile, finalFile)
+            return@coroutineScope downloadSingleStream(
+                episodeId,
+                donghuaTitle,
+                episodeName,
+                url,
+                headers,
+                partFile,
+                finalFile,
+            )
         }
 
         val totalChunks = ((totalSize + chunkSize - 1) / chunkSize).toInt()

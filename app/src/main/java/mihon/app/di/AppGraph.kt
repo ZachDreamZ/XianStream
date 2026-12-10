@@ -31,11 +31,11 @@ import eu.kanade.tachiyomi.extension.util.ExtensionInstallActivity
 import eu.kanade.tachiyomi.network.JavaScriptEngine
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.NetworkPreferences
+import eu.kanade.tachiyomi.source.donghua.LanDonghuaServerDiscovery
+import eu.kanade.tachiyomi.source.donghua.SelfHostedDonghuaSource
 import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegateImpl
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
-import eu.kanade.tachiyomi.source.donghua.LanDonghuaServerDiscovery
-import eu.kanade.tachiyomi.source.donghua.SelfHostedDonghuaSource
 import eu.kanade.tachiyomi.ui.player.engine.AutoVideoTuner
 import eu.kanade.tachiyomi.ui.player.engine.IdmOfflineVideoDownloader
 import eu.kanade.tachiyomi.ui.player.engine.VideoCacheManager

@@ -104,7 +104,9 @@ class IdmMultiStreamDataSource(
         currentUrl = dataSpec.uri.toString()
         requestHeaders = buildMergedHeaders(dataSpec)
 
-        if (isManifestUrl(currentUrl) || (dataSpec.length != C.LENGTH_UNSET.toLong() && dataSpec.length <= FAST_START_CHUNK_BYTES)) {
+        if (isManifestUrl(currentUrl) ||
+            (dataSpec.length != C.LENGTH_UNSET.toLong() && dataSpec.length <= FAST_START_CHUNK_BYTES)
+        ) {
             return openFallback(dataSpec)
         }
 
