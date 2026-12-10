@@ -159,7 +159,6 @@ class IdmOfflineVideoDownloader(
         return deleted
     }
 
-
     fun startDownload(
         episodeId: Long,
         donghuaTitle: String,
@@ -191,51 +190,51 @@ class IdmOfflineVideoDownloader(
 
         val job = scope.launch {
             episodeQueueSemaphore.withPermit {
-            try {
-                val url = video.videoUrl ?: video.url
-                val epDir = File(offlineRootDir, "ep_$episodeId").apply { mkdirs() }
+                try {
+                    val url = video.videoUrl ?: video.url
+                    val epDir = File(offlineRootDir, "ep_$episodeId").apply { mkdirs() }
 
-                // Download sidecar subtitles in parallel first
-                downloadSubtitles(epDir, video.subtitleTracks, video.headers)
+                    // Download sidecar subtitles in parallel first
+                    downloadSubtitles(epDir, video.subtitleTracks, video.headers)
 
-                val outputFile = if (url.contains(".m3u8", ignoreCase = true)) {
-                    downloadHlsOffline(episodeId, donghuaTitle, episodeName, url, video.headers, epDir)
-                } else {
-                    downloadDirectIdmOffline(episodeId, donghuaTitle, episodeName, url, video.headers, epDir)
-                }
+                    val outputFile = if (url.contains(".m3u8", ignoreCase = true)) {
+                        downloadHlsOffline(episodeId, donghuaTitle, episodeName, url, video.headers, epDir)
+                    } else {
+                        downloadDirectIdmOffline(episodeId, donghuaTitle, episodeName, url, video.headers, epDir)
+                    }
 
-                updateTask(
-                    OfflineDownloadTask(
-                        episodeId = episodeId,
-                        donghuaTitle = donghuaTitle,
-                        episodeName = episodeName,
-                        status = OfflineDownloadStatus.COMPLETED,
-                        downloadedBytes = outputFile.length(),
-                        totalBytes = outputFile.length(),
-                        localFilePath = outputFile.toURI().toString(),
-                    ),
-                )
-            } catch (_: CancellationException) {
-                _tasks.update { map ->
-                    val current = map[episodeId] ?: return@update map
-                    map + (episodeId to current.copy(status = OfflineDownloadStatus.PAUSED, speedBytesPerSec = 0L, activeConnections = 0))
+                    updateTask(
+                        OfflineDownloadTask(
+                            episodeId = episodeId,
+                            donghuaTitle = donghuaTitle,
+                            episodeName = episodeName,
+                            status = OfflineDownloadStatus.COMPLETED,
+                            downloadedBytes = outputFile.length(),
+                            totalBytes = outputFile.length(),
+                            localFilePath = outputFile.toURI().toString(),
+                        ),
+                    )
+                } catch (_: CancellationException) {
+                    _tasks.update { map ->
+                        val current = map[episodeId] ?: return@update map
+                        map + (episodeId to current.copy(status = OfflineDownloadStatus.PAUSED, speedBytesPerSec = 0L, activeConnections = 0))
+                    }
+                } catch (e: Throwable) {
+                    logcat(LogPriority.ERROR, e) { "IDM offline download failed for episode $episodeId" }
+                    _tasks.update { map ->
+                        val current = map[episodeId] ?: initialTask
+                        map + (
+                            episodeId to current.copy(
+                                status = OfflineDownloadStatus.FAILED,
+                                speedBytesPerSec = 0L,
+                                activeConnections = 0,
+                                errorMessage = e.message ?: "Download failed",
+                            )
+                            )
+                    }
+                } finally {
+                    activeJobs.remove(episodeId)
                 }
-            } catch (e: Throwable) {
-                logcat(LogPriority.ERROR, e) { "IDM offline download failed for episode $episodeId" }
-                _tasks.update { map ->
-                    val current = map[episodeId] ?: initialTask
-                    map + (
-                        episodeId to current.copy(
-                            status = OfflineDownloadStatus.FAILED,
-                            speedBytesPerSec = 0L,
-                            activeConnections = 0,
-                            errorMessage = e.message ?: "Download failed",
-                        )
-                        )
-                }
-            } finally {
-                activeJobs.remove(episodeId)
-            }
             }
         }
         activeJobs[episodeId] = job
@@ -595,6 +594,7 @@ class IdmOfflineVideoDownloader(
     companion object {
         private const val OFFLINE_DIR_NAME = "xianstream_offline_episodes"
         private const val MAX_RETRIES = 4
+        private const val MAX_CONCURRENT_EPISODES = 2
         private val BANDWIDTH_REGEX = Regex("""BANDWIDTH=(\d+)""")
         private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "webm", "mov", "m4v", "ts", "avi")
         private val SUBTITLE_EXTENSIONS = setOf("srt", "vtt", "ass", "ssa")
