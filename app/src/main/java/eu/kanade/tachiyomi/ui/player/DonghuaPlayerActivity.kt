@@ -92,6 +92,8 @@ import androidx.media3.ui.SubtitleView
 import eu.kanade.presentation.theme.TachiyomiTheme
 import eu.kanade.tachiyomi.source.model.Video
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
+import eu.kanade.tachiyomi.ui.player.engine.DonghuaFidelityEnhancer
+import eu.kanade.tachiyomi.ui.player.engine.FidelityPreset
 import eu.kanade.tachiyomi.ui.player.engine.HlsSegmentPrefetcher
 import eu.kanade.tachiyomi.ui.player.engine.IdmStreamTelemetry
 import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadStatus
@@ -228,6 +230,7 @@ class DonghuaPlayerActivity : BaseActivity() {
     }
 
     private fun adjustAudioBoost(audioSessionId: Int, enabled: Boolean) {
+        if (audioSessionId <= 0 || audioSessionId == C.AUDIO_SESSION_ID_UNSET) return
         runCatching {
             if (audioSessionId == C.AUDIO_SESSION_ID_UNSET) return
             if (loudnessEnhancer == null) {
@@ -317,6 +320,9 @@ class DonghuaPlayerActivity : BaseActivity() {
         var subtitleScaleState by remember {
             mutableIntStateOf(videoPrefs.subtitleScalePercent.get().coerceIn(75, 150))
         }
+        var fidelityPreset by remember {
+            mutableStateOf(FidelityPreset.fromOrdinalSafe(videoPrefs.videoFidelityPreset.get()))
+        }
         val learnedOpWindow = remember(state.donghua?.id, opSkippedForEpisode) {
             SmartSkipController.getLearnedSeriesOp(this@DonghuaPlayerActivity, state.donghua?.id)
         }
@@ -330,7 +336,12 @@ class DonghuaPlayerActivity : BaseActivity() {
                 preferences = videoPrefs,
                 headersProvider = { activeHeadersRef.get() },
                 telemetryFlow = telemetryFlow,
-            )
+            ).also { built ->
+                val savedFidelity = FidelityPreset.fromOrdinalSafe(videoPrefs.videoFidelityPreset.get())
+                if (savedFidelity != FidelityPreset.ORIGINAL) {
+                    DonghuaFidelityEnhancer.apply(built, savedFidelity)
+                }
+            }
         }
 
         DisposableEffect(player) {
@@ -1020,6 +1031,31 @@ class DonghuaPlayerActivity : BaseActivity() {
                                     style = MaterialTheme.typography.labelSmall,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FidelityPreset.entries.forEach { preset ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (fidelityPreset == preset) Color(0xDD0F6B50) else Color(0xFF141C1F),
+                                    modifier = Modifier.clickable {
+                                        fidelityPreset = preset
+                                        videoPrefs.videoFidelityPreset.set(preset.ordinal)
+                                        val ok = DonghuaFidelityEnhancer.apply(player, preset)
+                                        gestureBanner = if (ok) {
+                                            "✨ Fidelity: ${preset.label}"
+                                        } else {
+                                            "✨ Fidelity unsupported on this GPU"
+                                        }
+                                    },
+                                ) {
+                                    Text(
+                                        text = "✨ ${preset.badge}",
+                                        color = if (fidelityPreset == preset) Color(0xFFE8C06A) else Color.White,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    )
+                                }
                             }
                         }
                     }

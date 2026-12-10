@@ -79,4 +79,12 @@ class VideoOptimizationPreferences(
     /** Automatically start the next episode after a 5-second Up Next countdown */
     val autoPlayNextEpisode: Preference<Boolean> =
         preferenceStore.getBoolean("video_auto_play_next_episode", true)
+
+    /** GPU Video Fidelity preset ordinal (0 = Original, 1 = Crisp 360p+, 2 = Cinema Vivid) */
+    val videoFidelityPreset: Preference<Int> =
+        preferenceStore.getInt("video_fidelity_preset", FidelityPreset.ORIGINAL.ordinal)
+
+    /** Persisted playback speed across episodes (0.5x – 2.0x) */
+    val defaultPlaybackSpeed: Preference<Float> =
+        preferenceStore.getFloat("video_default_playback_speed", 1.0f)
 }
