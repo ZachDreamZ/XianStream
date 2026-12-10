@@ -7,15 +7,16 @@ import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 
 /**
- * Video optimization & IDM multi-connection streaming preferences for XianStream.
- * Replaces legacy manga image-optimization settings with zero-buffer video tuning.
+ * Video optimization & IDM v3 multi-connection streaming preferences for XianStream.
+ * Replaces legacy manga image-optimization settings with zero-buffer video tuning,
+ * Donghua OP/ED smart-skip, subtitle styling, and offline storage management.
  */
 @Inject
 @SingleIn(AppScope::class)
 class VideoOptimizationPreferences(
     preferenceStore: PreferenceStore,
 ) {
-    /** Enable IDM-style parallel multi-connection byte-range & HLS segment prefetching */
+    /** Enable IDM v3 adaptive parallel multi-connection byte-range & HLS segment prefetching */
     val idmTurboEnabled: Preference<Boolean> =
         preferenceStore.getBoolean("video_idm_turbo_enabled", true)
 
@@ -43,7 +44,7 @@ class VideoOptimizationPreferences(
     val diskCacheSizeMb: Preference<Int> =
         preferenceStore.getInt("video_disk_cache_size_mb", 2048)
 
-    /** Pre-buffer the next episode in the background once current episode reaches 75% */
+    /** Pre-buffer the next episode in the background once current episode reaches 65% */
     val nextEpisodePrebuffer: Preference<Boolean> =
         preferenceStore.getBoolean("video_next_episode_prebuffer", true)
 
@@ -55,7 +56,23 @@ class VideoOptimizationPreferences(
     val showTelemetryHud: Preference<Boolean> =
         preferenceStore.getBoolean("video_show_telemetry_hud", true)
 
-    /** Skip OP / Intro duration in seconds */
+    /** Skip OP / Intro duration in seconds (default 85s for Donghua openings) */
     val skipIntroSeconds: Preference<Int> =
         preferenceStore.getInt("video_skip_intro_seconds", 85)
+
+    /** Automatically skip OP intro when an episode starts */
+    val autoSkipIntro: Preference<Boolean> =
+        preferenceStore.getBoolean("video_auto_skip_intro", false)
+
+    /** Subtitle font scale percentage (75% – 150%) */
+    val subtitleScalePercent: Preference<Int> =
+        preferenceStore.getInt("video_subtitle_scale_percent", 100)
+
+    /** Render subtitles in high-contrast Xianxia Gold (#E8C06A) instead of crisp White */
+    val subtitleGoldAccent: Preference<Boolean> =
+        preferenceStore.getBoolean("video_subtitle_gold_accent", false)
+
+    /** Automatically delete offline downloaded episode once marked watched */
+    val autoDeleteWatchedDownloads: Preference<Boolean> =
+        preferenceStore.getBoolean("video_auto_delete_watched_downloads", false)
 }

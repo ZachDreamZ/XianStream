@@ -43,6 +43,13 @@ enum class OfflineDownloadStatus {
     FAILED,
 }
 
+data class BatchDownloadRequest(
+    val episodeId: Long,
+    val donghuaTitle: String,
+    val episodeName: String,
+    val video: Video,
+)
+
 data class OfflineDownloadTask(
     val episodeId: Long,
     val donghuaTitle: String,
@@ -82,6 +89,7 @@ class IdmOfflineVideoDownloader(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<Long, Job>()
+    private val episodeQueueSemaphore = Semaphore(MAX_CONCURRENT_EPISODES)
 
     private val _tasks = MutableStateFlow<Map<Long, OfflineDownloadTask>>(emptyMap())
     val tasks: StateFlow<Map<Long, OfflineDownloadTask>> = _tasks.asStateFlow()
@@ -120,6 +128,38 @@ class IdmOfflineVideoDownloader(
 
     fun isDownloaded(episodeId: Long): Boolean = getDownloadedVideo(episodeId) != null
 
+    /**
+     * Enqueues multiple episodes (e.g. next 5 episodes or a full Donghua season).
+     * Throttled to [MAX_CONCURRENT_EPISODES] active downloads to keep battery & thermals cool.
+     */
+    fun enqueueBatch(requests: List<BatchDownloadRequest>) {
+        requests.forEach { req ->
+            startDownload(
+                episodeId = req.episodeId,
+                donghuaTitle = req.donghuaTitle,
+                episodeName = req.episodeName,
+                video = req.video,
+            )
+        }
+    }
+
+    /** Returns total bytes occupied by offline saved episodes on disk. */
+    fun getOfflineStorageUsedBytes(): Long {
+        return offlineRootDir.walkTopDown()
+            .filter { it.isFile }
+            .sumOf { it.length() }
+    }
+
+    /** Deletes a downloaded episode folder and clears its task entry cleanly. */
+    fun deleteOfflineEpisode(episodeId: Long): Boolean {
+        activeJobs.remove(episodeId)?.cancel()
+        val epDir = File(offlineRootDir, "ep_$episodeId")
+        val deleted = if (epDir.exists()) epDir.deleteRecursively() else true
+        _tasks.update { it - episodeId }
+        return deleted
+    }
+
+
     fun startDownload(
         episodeId: Long,
         donghuaTitle: String,
@@ -150,6 +190,7 @@ class IdmOfflineVideoDownloader(
         updateTask(initialTask)
 
         val job = scope.launch {
+            episodeQueueSemaphore.withPermit {
             try {
                 val url = video.videoUrl ?: video.url
                 val epDir = File(offlineRootDir, "ep_$episodeId").apply { mkdirs() }
@@ -194,6 +235,7 @@ class IdmOfflineVideoDownloader(
                 }
             } finally {
                 activeJobs.remove(episodeId)
+            }
             }
         }
         activeJobs[episodeId] = job

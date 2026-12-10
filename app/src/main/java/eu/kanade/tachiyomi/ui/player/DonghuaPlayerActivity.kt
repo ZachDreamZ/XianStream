@@ -87,6 +87,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
+import eu.kanade.tachiyomi.ui.player.engine.SleepTimerPreset
+import eu.kanade.tachiyomi.ui.player.engine.SmartSkipController
+import eu.kanade.tachiyomi.ui.player.engine.TrackSelectorHelper
 import eu.kanade.presentation.theme.TachiyomiTheme
 import eu.kanade.tachiyomi.source.model.Video
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
@@ -276,6 +280,10 @@ class DonghuaPlayerActivity : BaseActivity() {
 
         // Auto-play next episode countdown
         var autoNextCountdown by remember { mutableIntStateOf(0) }
+        var opSkippedForEpisode by remember(state.activeVideo) { mutableStateOf(false) }
+        var sleepPreset by remember { mutableStateOf(SleepTimerPreset.OFF) }
+        var sleepDeadlineMs by remember { mutableLongStateOf(0L) }
+        var sleepRemainingMs by remember { mutableLongStateOf(0L) }
 
         val activeHeadersRef = remember { AtomicReference<Headers?>(null) }
 
@@ -303,7 +311,12 @@ class DonghuaPlayerActivity : BaseActivity() {
                         adjustAudioBoost(player.audioSessionId, audioBoostEnabled)
                     } else if (playbackState == Player.STATE_ENDED) {
                         onPersistProgress(player.duration.coerceAtLeast(0L), player.duration.coerceAtLeast(0L))
-                        if (state.hasNextEpisode) {
+                        if (sleepPreset == SleepTimerPreset.END_OF_EPISODE) {
+                            sleepPreset = SleepTimerPreset.OFF
+                            sleepDeadlineMs = 0L
+                            player.pause()
+                            gestureBanner = "🌙 Sleep Timer: Episode Finished"
+                        } else if (state.hasNextEpisode) {
                             autoNextCountdown = 5
                         }
                     }
@@ -331,6 +344,42 @@ class DonghuaPlayerActivity : BaseActivity() {
                 } else {
                     autoNextCountdown -= 1
                 }
+            }
+        }
+
+        // Smart Auto-Skip OP when enabled
+        LaunchedEffect(currentPositionMs, durationMs, opSkippedForEpisode) {
+            if (!opSkippedForEpisode &&
+                videoPrefs.autoSkipIntro.get() &&
+                SmartSkipController.shouldShowSkipOpPill(currentPositionMs, durationMs, opSkippedForEpisode)
+            ) {
+                opSkippedForEpisode = true
+                val skipMs = videoPrefs.skipIntroSeconds.get().coerceIn(30, 150) * 1000L
+                player.seekTo((player.currentPosition + skipMs).coerceAtMost(durationMs.coerceAtLeast(0L)))
+                gestureBanner = "⚡ Auto-Skipped OP (+${videoPrefs.skipIntroSeconds.get()}s)"
+            }
+        }
+
+        // Sleep Timer countdown & smooth 5-second audio fade-out
+        LaunchedEffect(sleepPreset, sleepDeadlineMs) {
+            if (sleepPreset == SleepTimerPreset.OFF || sleepPreset == SleepTimerPreset.END_OF_EPISODE) {
+                sleepRemainingMs = 0L
+                player.volume = 1.0f
+                return@LaunchedEffect
+            }
+            while (sleepDeadlineMs > 0L) {
+                val rem = sleepDeadlineMs - System.currentTimeMillis()
+                sleepRemainingMs = rem.coerceAtLeast(0L)
+                if (rem <= 0L) {
+                    player.pause()
+                    player.volume = 1.0f
+                    sleepPreset = SleepTimerPreset.OFF
+                    sleepDeadlineMs = 0L
+                    gestureBanner = "🌙 Sleep Timer Paused"
+                    break
+                }
+                player.volume = SmartSkipController.computeSleepFadeVolume(rem)
+                delay(500L)
             }
         }
 
@@ -490,6 +539,12 @@ class DonghuaPlayerActivity : BaseActivity() {
                             this.player = player
                             useController = false
                             resizeMode = currentResizeMode.first
+                            subtitleView?.apply {
+                                setStyle(TrackSelectorHelper.buildCaptionStyle(videoPrefs.subtitleGoldAccent.get()))
+                                val scale = videoPrefs.subtitleScalePercent.get().coerceIn(75, 150) / 100f
+                                setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale)
+                                setBottomPaddingFraction(0.08f)
+                            }
                             layoutParams = FrameLayout.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -512,6 +567,69 @@ class DonghuaPlayerActivity : BaseActivity() {
                     modifier = Modifier.align(Alignment.Center),
                     color = MaterialTheme.colorScheme.primary,
                 )
+            }
+
+            // Floating Smart Donghua OP/ED Skip Pill (visible even when controls are hidden)
+            val showSkipOp = !isLocked && SmartSkipController.shouldShowSkipOpPill(currentPositionMs, durationMs, opSkippedForEpisode)
+            val showSkipEd = !isLocked && !showSkipOp && SmartSkipController.shouldShowSkipEdPill(currentPositionMs, durationMs, state.hasNextEpisode)
+            AnimatedVisibility(
+                visible = showSkipOp || showSkipEd,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 24.dp, bottom = if (controlsVisible) 112.dp else 28.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color(0xDD0D1619),
+                    modifier = Modifier.clickable {
+                        if (showSkipOp) {
+                            opSkippedForEpisode = true
+                            val skipSec = videoPrefs.skipIntroSeconds.get().coerceIn(30, 150)
+                            player.seekTo((player.currentPosition + skipSec * 1000L).coerceAtMost(durationMs.coerceAtLeast(0L)))
+                            gestureBanner = "⏩ Skipped OP (+${skipSec}s)"
+                        } else {
+                            onNextEpisode()
+                        }
+                    },
+                ) {
+                    Text(
+                        text = if (showSkipOp) "Skip OP (+${videoPrefs.skipIntroSeconds.get()}s) ⏭" else "Skip ED → Next Ep ⏭",
+                        color = Color(0xFFE8C06A),
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    )
+                }
+            }
+
+            // Floating Sleep Timer Pill (tap to cycle Off → 15m → 30m → 45m → 60m → End of Ep)
+            AnimatedVisibility(
+                visible = controlsVisible && !isLocked,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 56.dp, end = 20.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (sleepPreset == SleepTimerPreset.OFF) Color(0xAA0D1619) else Color(0xDD0F6B50),
+                    modifier = Modifier.clickable {
+                        val next = sleepPreset.next()
+                        sleepPreset = next
+                        sleepDeadlineMs = if (next.durationMs > 0L) System.currentTimeMillis() + next.durationMs else 0L
+                        gestureBanner = "🌙 ${SmartSkipController.formatSleepCountdown(next, next.durationMs)}"
+                    },
+                ) {
+                    Text(
+                        text = "🌙 ${SmartSkipController.formatSleepCountdown(sleepPreset, sleepRemainingMs)}",
+                        color = if (sleepPreset == SleepTimerPreset.OFF) Color(0xFFA9C4BE) else Color(0xFFE8C06A),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
             }
 
             // Gesture Feedback Pill (Brightness / Volume / Double-Tap Seek / 2x Hold)

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#090E10"/>
+      <stop offset="55%" stop-color="#0D1619"/>
+      <stop offset="100%" stop-color="#0A1F1A"/>
+    </linearGradient>
+    <linearGradient id="jadeArc" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0F6B50" stop-opacity="0"/>
+      <stop offset="35%" stop-color="#5EE6B8" stop-opacity="0.9"/>
+      <stop offset="70%" stop-color="#E8C06A" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#0F6B50" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F6DC97"/>
+      <stop offset="55%" stop-color="#E8C06A"/>
+      <stop offset="100%" stop-color="#B88938"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="360" rx="22" fill="url(#bg)"/>
+  <circle cx="1070" cy="112" r="98" fill="#5EE6B8" fill-opacity="0.06"/>
+  <circle cx="1070" cy="112" r="62" fill="#E8C06A" fill-opacity="0.08"/>
+  <path d="M0,315 Q160,210 340,265 T690,225 T1010,255 T1280,190 L1280,360 L0,360 Z" fill="#122B26" fill-opacity="0.85"/>
+  <path d="M0,340 Q210,255 430,295 T840,275 T1280,265 L1280,360 L0,360 Z" fill="#0B191B"/>
+  <path d="M56,282 C360,205 680,322 1224,218" fill="none" stroke="url(#jadeArc)" stroke-width="2.5"/>
+  <rect x="16" y="16" width="1248" height="328" rx="16" fill="none" stroke="#5EE6B8" stroke-opacity="0.25" stroke-width="1.5"/>
+  <path d="M28,54 L28,28 L54,28 M1226,28 L1252,28 L1252,54 M28,306 L28,332 L54,332 M1226,332 L1252,332 L1252,306"
+        fill="none" stroke="#E8C06A" stroke-width="2.5" stroke-linecap="round"/>
+
+  <g transform="translate(86, 92)">
+    <rect x="0" y="0" width="112" height="112" rx="18" fill="#101D20" stroke="url(#gold)" stroke-width="3"/>
+    <rect x="8" y="8" width="96" height="96" rx="12" fill="none" stroke="#5EE6B8" stroke-opacity="0.45" stroke-width="1.2"/>
+    <text x="56" y="68" text-anchor="middle" font-family="Georgia, 'Noto Serif SC', serif" font-size="40" font-weight="700" fill="url(#gold)">仙流</text>
+    <text x="56" y="92" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" letter-spacing="2" fill="#5EE6B8">IDM v3</text>
+  </g>
+
+  <g transform="translate(232, 128)">
+    <text x="0" y="0" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="700" letter-spacing="4" fill="#5EE6B8">LOSSLESS DONGHUA STREAMING &amp; OFFLINE PLAYER</text>
+    <text x="0" y="54" font-family="system-ui, -apple-system, sans-serif" font-size="54" font-weight="800" letter-spacing="1.5" fill="#F2F7F6">Xian<tspan fill="url(#gold)">Stream</tspan></text>
+    <text x="0" y="92" font-family="system-ui, -apple-system, sans-serif" font-size="18" fill="#A9C4BE">IDM v3 Adaptive 16x Engine • Media3 1.5.1 Lossless • Smart OP/ED Skip • Jade &amp; Ink M3</text>
+  </g>
+
+  <g transform="translate(232, 260)" font-family="system-ui, sans-serif" font-size="12" font-weight="600">
+    <rect x="0" y="0" width="150" height="30" rx="15" fill="#0F2C26" stroke="#5EE6B8" stroke-opacity="0.5"/>
+    <text x="75" y="19" text-anchor="middle" fill="#5EE6B8">IDM v3 Adaptive</text>
+
+    <rect x="164" y="0" width="158" height="30" rx="15" fill="#1D1A12" stroke="#E8C06A" stroke-opacity="0.5"/>
+    <text x="243" y="19" text-anchor="middle" fill="#E8C06A">Media3 1.5.1 HDR</text>
+
+    <rect x="336" y="0" width="156" height="30" rx="15" fill="#0F2C26" stroke="#5EE6B8" stroke-opacity="0.5"/>
+    <text x="414" y="19" text-anchor="middle" fill="#5EE6B8">libVersion 2.0</text>
+
+    <rect x="506" y="0" width="166" height="30" rx="15" fill="#1D1A12" stroke="#E8C06A" stroke-opacity="0.5"/>
+    <text x="589" y="19" text-anchor="middle" fill="#E8C06A">Batch Offline DL</text>
+  </g>
+</svg>
