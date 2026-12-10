@@ -126,4 +126,47 @@ class XianStreamPlayerEngineTest {
         restoredMeta.backupPreferences.size shouldBe 3
         restoredMeta.backupExtensionStores.first().name shouldBe "XianStream Video Extensions"
     }
+
+    @Test
+    fun `watch progress tracker syncs external trackers once at 85 percent and never double-counts`() {
+        val durationMs = 1_440_000L // 24 min episode
+
+        // Mid-episode (224s): saves watched seconds, not completed, does not sync tracker
+        val mid = WatchProgressTracker.evaluate(
+            positionMs = 224_000L,
+            durationMs = durationMs,
+            rawSessionDeltaMs = 12_000L,
+            alreadySyncedTracker = false,
+        )
+        mid.isCompleted shouldBe false
+        mid.secondsWatched shouldBe 224
+        mid.shouldSyncTracker shouldBe false
+        mid.clampedSessionDeltaMs shouldBe 12_000L
+
+        // Crosses 85% threshold (1224s): marks watched, clears paused seconds, triggers tracker sync once
+        val done = WatchProgressTracker.evaluate(
+            positionMs = 1_224_000L,
+            durationMs = durationMs,
+            rawSessionDeltaMs = 45_000L,
+            alreadySyncedTracker = false,
+        )
+        done.isCompleted shouldBe true
+        done.secondsWatched shouldBe 0
+        done.shouldSyncTracker shouldBe true
+
+        // Subsequent save on already-synced episode -> never spams tracker API twice
+        val repeat = WatchProgressTracker.evaluate(
+            positionMs = 1_350_000L,
+            durationMs = durationMs,
+            rawSessionDeltaMs = -500L,
+            alreadySyncedTracker = true,
+        )
+        repeat.isCompleted shouldBe true
+        repeat.shouldSyncTracker shouldBe false
+        repeat.clampedSessionDeltaMs shouldBe 0L
+
+        // Episode number fallback for unnumbered sources
+        WatchProgressTracker.resolveSyncEpisodeNumber(12.0, 11) shouldBe 12.0
+        WatchProgressTracker.resolveSyncEpisodeNumber(-1.0, 4) shouldBe 5.0
+    }
 }

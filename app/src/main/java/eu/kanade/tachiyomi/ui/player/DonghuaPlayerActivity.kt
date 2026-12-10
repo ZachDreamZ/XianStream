@@ -661,14 +661,17 @@ class DonghuaPlayerActivity : BaseActivity() {
                     .align(Alignment.BottomEnd)
                     .padding(end = 24.dp, bottom = if (controlsVisible) 112.dp else 28.dp),
             ) {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = Color(0xDD0D1619),
-                    modifier = Modifier.clickable {
+                JadeActionPill(
+                    label = if (showSkipOp) {
+                        "SKIP OP +${skipIntroSecState}s"
+                    } else {
+                        "SKIP ED · NEXT EP"
+                    },
+                    goldRim = true,
+                    onClick = {
                         if (showSkipOp) {
                             opSkippedForEpisode = true
-                            val skipSec = learnedOpWindow?.skipSeconds
-                                ?: videoPrefs.skipIntroSeconds.get().coerceIn(15, 180)
+                            val skipSec = learnedOpWindow?.skipSeconds ?: skipIntroSecState
                             SmartSkipController.recordSeriesOp(
                                 context = this@DonghuaPlayerActivity,
                                 mangaId = state.donghua?.id,
@@ -678,26 +681,15 @@ class DonghuaPlayerActivity : BaseActivity() {
                             val targetMs = (player.currentPosition + skipSec * 1000L)
                                 .coerceAtMost(durationMs.coerceAtLeast(0L))
                             player.seekTo(targetMs)
-                            gestureBanner = "⏩ Skipped OP (+${skipSec}s · Learned)"
+                            gestureBanner = "SKIPPED OP +${skipSec}s · LEARNED"
                         } else {
                             onNextEpisode()
                         }
                     },
-                ) {
-                    Text(
-                        text = if (showSkipOp) {
-                            "Skip OP (+${videoPrefs.skipIntroSeconds.get()}s) ⏭"
-                        } else {
-                            "Skip ED → Next Ep ⏭"
-                        },
-                        color = Color(0xFFE8C06A),
-                        style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    )
-                }
+                )
             }
 
-            // Unified Jade & Ink Quick-Control Pill Bar (1 Mbps/Hi-Fi Mode · Auto-Skip OP · Sleep Timer)
+            // Flagship Frosted Obsidian Glass Quick-Control Dock (Mode · Auto-OP · Cinema · Sleep)
             AnimatedVisibility(
                 visible = controlsVisible && !isLocked,
                 enter = fadeIn(),
@@ -705,71 +697,45 @@ class DonghuaPlayerActivity : BaseActivity() {
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
-                    .padding(top = 56.dp, end = 20.dp),
+                    .padding(top = 54.dp, end = 20.dp),
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val modeColor = when (streamQualityMode) {
-                        StreamQualityMode.AUTO -> Color(0xCC0B1211)
-                        StreamQualityMode.SMOOTH_1MBPS -> Color(0xDD0F6B50)
-                        StreamQualityMode.CINEMA_HIFI -> Color(0xDD134E4A)
+                JadeCinemaDock {
+                    val modeAccent = when (streamQualityMode) {
+                        StreamQualityMode.AUTO -> PillAccent.NEUTRAL
+                        StreamQualityMode.SMOOTH_1MBPS -> PillAccent.JADE
+                        StreamQualityMode.CINEMA_HIFI -> PillAccent.GOLD
                     }
-                    val modeTextColor = when (streamQualityMode) {
-                        StreamQualityMode.AUTO -> Color(0xFFA9C4BE)
-                        StreamQualityMode.SMOOTH_1MBPS -> Color(0xFF5EEAD4)
-                        StreamQualityMode.CINEMA_HIFI -> Color(0xFFE8C06A)
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = modeColor,
-                        modifier = Modifier.clickable {
+                    JadeCinemaPill(
+                        label = streamQualityMode.badge.uppercase(),
+                        accent = modeAccent,
+                        onClick = {
                             val next = streamQualityMode.next()
                             streamQualityMode = next
                             TrackSelectorHelper.applyStreamQualityMode(player, next)
-                            gestureBanner = "📶 ${next.label}"
+                            gestureBanner = next.label.uppercase()
                         },
-                    ) {
-                        Text(
-                            text = "📶 ${streamQualityMode.badge}",
-                            color = modeTextColor,
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = if (autoSkipEnabled) Color(0xDD0F6B50) else Color(0xCC0B1211),
-                        modifier = Modifier.clickable {
+                    )
+                    JadeDockDivider()
+                    JadeCinemaPill(
+                        label = "AUTO-OP",
+                        accent = if (autoSkipEnabled) PillAccent.JADE else PillAccent.NEUTRAL,
+                        onClick = {
                             autoSkipEnabled = !autoSkipEnabled
                             videoPrefs.autoSkipIntro.set(autoSkipEnabled)
-                            gestureBanner = if (autoSkipEnabled) "⚡ Auto-Skip OP: ON" else "⚡ Auto-Skip OP: OFF"
+                            gestureBanner = if (autoSkipEnabled) "AUTO-SKIP OP · ON" else "AUTO-SKIP OP · OFF"
                         },
-                    ) {
-                        Text(
-                            text = if (autoSkipEnabled) "⚡ Auto-OP" else "Auto-OP",
-                            color = if (autoSkipEnabled) Color(0xFFE8C06A) else Color(0xFFA9C4BE),
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = if (showCinemaSettings) Color(0xDD0F6B50) else Color(0xCC0B1211),
-                        modifier = Modifier.clickable { showCinemaSettings = !showCinemaSettings },
-                    ) {
-                        Text(
-                            text = "⚙ Cinema",
-                            color = if (showCinemaSettings) Color(0xFFE8C06A) else Color(0xFFA9C4BE),
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = if (sleepPreset == SleepTimerPreset.OFF) Color(0xCC0B1211) else Color(0xDD0F6B50),
-                        modifier = Modifier.clickable {
+                    )
+                    JadeDockDivider()
+                    JadeCinemaPill(
+                        label = "CINEMA",
+                        accent = if (showCinemaSettings) PillAccent.GOLD else PillAccent.NEUTRAL,
+                        onClick = { showCinemaSettings = !showCinemaSettings },
+                    )
+                    JadeDockDivider()
+                    JadeCinemaPill(
+                        label = SmartSkipController.formatSleepCountdown(sleepPreset, sleepRemainingMs).uppercase(),
+                        accent = if (sleepPreset == SleepTimerPreset.OFF) PillAccent.NEUTRAL else PillAccent.JADE,
+                        onClick = {
                             val next = sleepPreset.next()
                             sleepPreset = next
                             sleepDeadlineMs = if (next.durationMs > 0L) {
@@ -777,16 +743,11 @@ class DonghuaPlayerActivity : BaseActivity() {
                             } else {
                                 0L
                             }
-                            gestureBanner = "🌙 ${SmartSkipController.formatSleepCountdown(next, next.durationMs)}"
+                            gestureBanner = SmartSkipController
+                                .formatSleepCountdown(next, next.durationMs)
+                                .uppercase()
                         },
-                    ) {
-                        Text(
-                            text = "🌙 ${SmartSkipController.formatSleepCountdown(sleepPreset, sleepRemainingMs)}",
-                            color = if (sleepPreset == SleepTimerPreset.OFF) Color(0xFFA9C4BE) else Color(0xFFE8C06A),
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                    }
+                    )
                 }
             }
 
@@ -843,23 +804,16 @@ class DonghuaPlayerActivity : BaseActivity() {
                     .align(Alignment.BottomStart)
                     .padding(start = 24.dp, bottom = if (controlsVisible) 112.dp else 28.dp),
             ) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color(0xEE0B1211),
-                    modifier = Modifier.clickable {
-                        val rewindTo = undoSkipPositionMs ?: return@clickable
+                JadeActionPill(
+                    label = "UNDO SKIP",
+                    goldRim = false,
+                    onClick = {
+                        val rewindTo = undoSkipPositionMs ?: return@JadeActionPill
                         undoSkipPositionMs = null
                         player.seekTo(rewindTo)
-                        gestureBanner = "↩ Rewound to OP"
+                        gestureBanner = "REWOUND TO OP"
                     },
-                ) {
-                    Text(
-                        text = "↩ Undo OP Skip",
-                        color = Color(0xFF5EEAD4),
-                        style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                    )
-                }
+                )
             }
 
             // Netflix-Style Up Next Episode Countdown Card

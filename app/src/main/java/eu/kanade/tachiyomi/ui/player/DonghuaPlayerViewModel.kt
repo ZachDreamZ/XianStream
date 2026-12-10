@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.player
 
+import android.content.Context
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -14,6 +15,7 @@ import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metrox.viewmodel.ViewModelAssistedFactory
 import dev.zacsweers.metrox.viewmodel.ViewModelAssistedFactoryKey
 import eu.kanade.domain.chapter.model.toSChapter
+import eu.kanade.domain.track.interactor.TrackChapter
 import eu.kanade.tachiyomi.source.VideoSource
 import eu.kanade.tachiyomi.source.model.SubtitleTrack
 import eu.kanade.tachiyomi.source.model.Video
@@ -21,6 +23,7 @@ import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.player.engine.ConnectionPreWarmer
 import eu.kanade.tachiyomi.ui.player.engine.IdmOfflineVideoDownloader
 import eu.kanade.tachiyomi.ui.player.engine.VideoCacheManager
+import eu.kanade.tachiyomi.ui.player.engine.WatchProgressTracker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,11 +52,13 @@ import kotlin.time.Clock
 @AssistedInject
 class DonghuaPlayerViewModel(
     @Assisted savedState: SavedStateHandle,
+    private val context: Context,
     private val sourceManager: SourceManager,
     private val getManga: GetManga,
     private val getChaptersByMangaId: GetChaptersByMangaId,
     private val updateChapter: UpdateChapter,
     private val upsertHistory: UpsertHistory,
+    private val trackChapter: TrackChapter,
     private val videoCacheManager: VideoCacheManager,
     private val offlineDownloader: IdmOfflineVideoDownloader,
     private val connectionPreWarmer: ConnectionPreWarmer,
@@ -81,6 +86,7 @@ class DonghuaPlayerViewModel(
     private var episodeList: List<Chapter> = emptyList()
     private var sessionStartMs: Long = System.currentTimeMillis()
     private var prebufferedNextEpisodeId: Long? = null
+    private val syncedEpisodeIds = mutableSetOf<Long>()
 
     init {
         loadInitial()
@@ -312,16 +318,28 @@ class DonghuaPlayerViewModel(
 
     fun saveWatchProgress(positionMs: Long, durationMs: Long) {
         val episode = _state.value.currentEpisode ?: return
-        val secondsWatched = (positionMs / 1000L).toInt().coerceAtLeast(0)
-        val isCompleted = durationMs > 0L && positionMs >= (durationMs * WATCHED_THRESHOLD).toLong()
-        val sessionDuration = (System.currentTimeMillis() - sessionStartMs).coerceAtLeast(0L)
+        val donghua = _state.value.donghua
+        val now = System.currentTimeMillis()
+        val rawDelta = now - sessionStartMs
+        sessionStartMs = now
+
+        val eval = WatchProgressTracker.evaluate(
+            positionMs = positionMs,
+            durationMs = durationMs,
+            rawSessionDeltaMs = rawDelta,
+            alreadySyncedTracker = syncedEpisodeIds.contains(episode.id),
+        )
+        if (eval.shouldSyncTracker) {
+            syncedEpisodeIds.add(episode.id)
+        }
+        val epIndex = episodeList.indexOfFirst { it.id == episode.id }
 
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 updateChapter.await(
                     ChapterUpdate(episode.id) {
-                        lastPageRead = if (isCompleted) 0 else secondsWatched
-                        if (isCompleted) {
+                        lastPageRead = eval.secondsWatched
+                        if (eval.isCompleted) {
                             read = true
                         }
                     },
@@ -330,9 +348,21 @@ class DonghuaPlayerViewModel(
                     HistoryUpdate(
                         chapterId = episode.id,
                         readAt = Clock.System.now(),
-                        sessionReadDuration = sessionDuration,
+                        sessionReadDuration = eval.clampedSessionDeltaMs,
                     ),
                 )
+                if (eval.shouldSyncTracker && donghua != null) {
+                    val syncNum = WatchProgressTracker.resolveSyncEpisodeNumber(
+                        chapterNumber = episode.chapterNumber,
+                        episodeIndex = epIndex,
+                    )
+                    trackChapter.await(
+                        context = context,
+                        mangaId = donghua.id,
+                        chapterNumber = syncNum,
+                        setupJobOnFailure = true,
+                    )
+                }
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e) { "Failed to save donghua watch progress" }
             }
@@ -368,7 +398,6 @@ class DonghuaPlayerViewModel(
     companion object {
         const val EXTRA_MANGA_ID = "manga"
         const val EXTRA_CHAPTER_ID = "chapter"
-        private const val WATCHED_THRESHOLD = 0.85
         private val VIDEO_URL_EXTENSIONS = listOf(".mp4", ".m3u8", ".mpd", ".mkv", ".webm", ".mov", ".m4v", ".ts")
     }
 }
