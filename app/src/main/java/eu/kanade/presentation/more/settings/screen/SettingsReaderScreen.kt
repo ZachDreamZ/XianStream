@@ -151,7 +151,8 @@ data object SettingsReaderScreen : SearchableSettings {
                 Preference.PreferenceItem.SwitchPreference(
                     preference = prefs.losslessQualityLock,
                     title = "Lossless Quality Lock",
-                    subtitle = "Locks playback to the highest bitrate & resolution — disables ABR quality drops on slow networks",
+                    subtitle = "Locks playback to the highest bitrate & resolution — disables ABR quality drops " +
+                        "on slow networks",
                 ),
                 Preference.PreferenceItem.ListPreference(
                     preference = prefs.maxBufferSeconds,
@@ -166,7 +167,8 @@ data object SettingsReaderScreen : SearchableSettings {
                 Preference.PreferenceItem.SwitchPreference(
                     preference = prefs.nextEpisodePrebuffer,
                     title = "Auto pre-buffer next episode",
-                    subtitle = "Pre-fetches the start of the next episode into disk cache once current episode reaches 75%",
+                    subtitle = "Pre-fetches the start of the next episode into disk cache once current episode " +
+                        "reaches 75%",
                 ),
                 Preference.PreferenceItem.ListPreference(
                     preference = prefs.skipIntroSeconds,

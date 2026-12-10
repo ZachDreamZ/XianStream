@@ -89,9 +89,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
-import eu.kanade.tachiyomi.ui.player.engine.SleepTimerPreset
-import eu.kanade.tachiyomi.ui.player.engine.SmartSkipController
-import eu.kanade.tachiyomi.ui.player.engine.TrackSelectorHelper
 import eu.kanade.presentation.theme.TachiyomiTheme
 import eu.kanade.tachiyomi.source.model.Video
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
@@ -99,14 +96,17 @@ import eu.kanade.tachiyomi.ui.player.engine.HlsSegmentPrefetcher
 import eu.kanade.tachiyomi.ui.player.engine.IdmStreamTelemetry
 import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadStatus
 import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadTask
+import eu.kanade.tachiyomi.ui.player.engine.SleepTimerPreset
+import eu.kanade.tachiyomi.ui.player.engine.SmartSkipController
+import eu.kanade.tachiyomi.ui.player.engine.TrackSelectorHelper
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationEngine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import mihon.app.di.appGraph
-import tachiyomi.domain.chapter.model.Chapter
 import okhttp3.Headers
-import java.util.concurrent.atomic.AtomicBoolean
+import tachiyomi.domain.chapter.model.Chapter
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 class DonghuaPlayerActivity : BaseActivity() {
@@ -418,7 +418,9 @@ class DonghuaPlayerActivity : BaseActivity() {
 
             hlsPrefetcher?.release()
             hlsPrefetcher = null
-            if (!state.isPlayingOffline && videoPrefs.idmTurboEnabled.get() && streamUrl.contains(".m3u8", ignoreCase = true)) {
+            if (!state.isPlayingOffline && videoPrefs.idmTurboEnabled.get() &&
+                streamUrl.contains(".m3u8", ignoreCase = true)
+            ) {
                 val prefetcher = HlsSegmentPrefetcher(
                     okHttpClient = cacheManager.videoOkHttpClient,
                     cache = cacheManager.simpleCache,
@@ -509,7 +511,9 @@ class DonghuaPlayerActivity : BaseActivity() {
                                     player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
                                     gestureBanner = "⏪ -10s"
                                 } else {
-                                    player.seekTo((player.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L)))
+                                    player.seekTo(
+                                        (player.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L)),
+                                    )
                                     gestureBanner = "⏩ +10s"
                                 }
                             }
@@ -588,8 +592,12 @@ class DonghuaPlayerActivity : BaseActivity() {
             }
 
             // Floating Smart Donghua OP/ED Skip Pill (visible even when controls are hidden)
-            val showSkipOp = !isLocked && SmartSkipController.shouldShowSkipOpPill(currentPositionMs, durationMs, opSkippedForEpisode)
-            val showSkipEd = !isLocked && !showSkipOp && SmartSkipController.shouldShowSkipEdPill(currentPositionMs, durationMs, state.hasNextEpisode)
+            val showSkipOp =
+                !isLocked &&
+                    SmartSkipController.shouldShowSkipOpPill(currentPositionMs, durationMs, opSkippedForEpisode)
+            val showSkipEd =
+                !isLocked && !showSkipOp &&
+                    SmartSkipController.shouldShowSkipEdPill(currentPositionMs, durationMs, state.hasNextEpisode)
             AnimatedVisibility(
                 visible = showSkipOp || showSkipEd,
                 enter = fadeIn(),
@@ -605,7 +613,9 @@ class DonghuaPlayerActivity : BaseActivity() {
                         if (showSkipOp) {
                             opSkippedForEpisode = true
                             val skipSec = videoPrefs.skipIntroSeconds.get().coerceIn(30, 150)
-                            player.seekTo((player.currentPosition + skipSec * 1000L).coerceAtMost(durationMs.coerceAtLeast(0L)))
+                            player.seekTo(
+                                (player.currentPosition + skipSec * 1000L).coerceAtMost(durationMs.coerceAtLeast(0L)),
+                            )
                             gestureBanner = "⏩ Skipped OP (+${skipSec}s)"
                         } else {
                             onNextEpisode()
@@ -837,7 +847,9 @@ class DonghuaPlayerActivity : BaseActivity() {
                         player.seekTo((player.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L)))
                     },
                     onSkipIntro = {
-                        player.seekTo((player.currentPosition + skipIntroSec * 1000L).coerceAtMost(durationMs.coerceAtLeast(0L)))
+                        player.seekTo(
+                            (player.currentPosition + skipIntroSec * 1000L).coerceAtMost(durationMs.coerceAtLeast(0L)),
+                        )
                     },
                     onScrub = { value ->
                         isScrubbing = true
@@ -1122,7 +1134,13 @@ class DonghuaPlayerActivity : BaseActivity() {
                     } else {
                         val speedText = formatSpeed(telemetry.speedBytesPerSec)
                         val qualityBadge = if (losslessLocked) " • Lossless" else ""
-                        val hedgeBadge = if (telemetry.hedgedSaves > 0) " • ${telemetry.hedgedSaves} stalls killed" else ""
+                        val hedgeBadge = if (telemetry.hedgedSaves >
+                            0
+                        ) {
+                            " • ${telemetry.hedgedSaves} stalls killed"
+                        } else {
+                            ""
+                        }
                         "⚡ ${telemetry.modeLabel} (${telemetry.activeConnections}/${telemetry.maxConnections}) • $speedText • +${bufferedAheadSeconds}s buf$qualityBadge$hedgeBadge"
                     }
                     Surface(
@@ -1247,7 +1265,13 @@ class DonghuaPlayerActivity : BaseActivity() {
                         TextButton(onClick = onToggleAudioBoost) {
                             Text(
                                 text = "🔊 Boost",
-                                color = if (audioBoostEnabled) MaterialTheme.colorScheme.secondary else Color(0xAAFFFFFF),
+                                color = if (audioBoostEnabled) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    Color(
+                                        0xAAFFFFFF,
+                                    )
+                                },
                             )
                         }
                         TextButton(onClick = onCycleResizeMode) {
