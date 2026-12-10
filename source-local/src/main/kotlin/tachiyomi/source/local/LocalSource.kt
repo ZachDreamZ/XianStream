@@ -47,8 +47,8 @@ import tachiyomi.source.local.filter.OrderBy
 import tachiyomi.source.local.image.LocalCoverManager
 import tachiyomi.source.local.io.Archive
 import tachiyomi.source.local.io.Format
-import tachiyomi.source.local.io.VideoFile
 import tachiyomi.source.local.io.LocalSourceFileSystem
+import tachiyomi.source.local.io.VideoFile
 import tachiyomi.source.local.metadata.fillMetadata
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
