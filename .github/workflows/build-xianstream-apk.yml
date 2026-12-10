@@ -54,12 +54,13 @@ jobs:
         run: |
           if [ "$USE_PERSISTENT_KEYSTORE" = "true" ]; then
             ./gradlew :app:assembleDebug --no-daemon \
+              -Penable-updater=true \
               -Pandroid.injected.signing.store.file="$KS_PATH" \
               -Pandroid.injected.signing.store.password="$KS_PASS" \
               -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$KEY_PASS"
           else
-            ./gradlew :app:assembleDebug --no-daemon
+            ./gradlew :app:assembleDebug --no-daemon -Penable-updater=true
           fi
 
       - name: Compute build commit count

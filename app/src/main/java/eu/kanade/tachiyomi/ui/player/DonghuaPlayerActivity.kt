@@ -105,6 +105,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import mihon.app.di.appGraph
 import tachiyomi.domain.chapter.model.Chapter
 import okhttp3.Headers
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
 
@@ -168,12 +169,13 @@ class DonghuaPlayerActivity : BaseActivity() {
     }
 
     override fun finish() {
-        restoreOrientationAndSystemBars()
+        exitedPlayer.set(true)
+        restoreOrientationAndSystemBars(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
         super.finish()
     }
 
     override fun onDestroy() {
-        restoreOrientationAndSystemBars()
+        restoreOrientationAndSystemBars(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
         persistCurrentProgress()
         runCatching { loudnessEnhancer?.release() }
         loudnessEnhancer = null
@@ -192,8 +194,8 @@ class DonghuaPlayerActivity : BaseActivity() {
         )
     }
 
-    private fun restoreOrientationAndSystemBars() {
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    private fun restoreOrientationAndSystemBars(targetOrientation: Int) {
+        requestedOrientation = targetOrientation
         runCatching {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
             controller.show(WindowInsetsCompat.Type.systemBars())
@@ -1335,6 +1337,10 @@ class DonghuaPlayerActivity : BaseActivity() {
     }
 
     companion object {
+        private val exitedPlayer = AtomicBoolean(false)
+
+        fun consumeExitedPlayerFlag(): Boolean = exitedPlayer.getAndSet(false)
+
         private val SPEED_OPTIONS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
         private val RESIZE_MODES = listOf(
             AspectRatioFrameLayout.RESIZE_MODE_FIT to "Fit",

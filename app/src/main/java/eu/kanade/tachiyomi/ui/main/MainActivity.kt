@@ -5,6 +5,7 @@ import android.app.SearchManager
 import android.app.assist.AssistContent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
@@ -88,6 +89,7 @@ import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import eu.kanade.tachiyomi.ui.home.TabEvent
 import eu.kanade.tachiyomi.ui.home.TopLevelRoute
+import eu.kanade.tachiyomi.ui.player.DonghuaPlayerActivity
 import eu.kanade.tachiyomi.util.system.dpToPx
 import eu.kanade.tachiyomi.util.system.isBenchmarkBuildType
 import eu.kanade.tachiyomi.util.system.isNavigationBarNeedsScrim
@@ -374,6 +376,19 @@ class MainActivity : BaseActivity() {
 
         if (isLaunch && libraryPreferences.autoClearChapterCache.get()) {
             lifecycleScope.launch { chapterCache.clear() }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (DonghuaPlayerActivity.consumeExitedPlayerFlag()) {
+            // Deterministically snap EMUI/WindowManager back to portrait even when the phone
+            // is lying flat on a desk, then release back to sensor/unspecified rotation.
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            window.decorView.postDelayed(
+                { requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED },
+                350L,
+            )
         }
     }
 

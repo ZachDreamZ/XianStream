@@ -293,7 +293,12 @@ class LocalSource(
         val chapters = fileSystem.getFilesInMangaDirectory(manga.url)
             // Only keep supported formats
             .filterNot { it.name.orEmpty().startsWith('.') }
-            .filter { VideoFile.isSupported(it) || it.isDirectory || Archive.isSupported(it) || it.extension.equals("epub", true) }
+            .filter {
+                VideoFile.isSupported(it) ||
+                    it.isDirectory ||
+                    Archive.isSupported(it) ||
+                    it.extension.equals("epub", true)
+            }
             .map { chapterFile ->
                 SChapter.create().apply {
                     url = "${manga.url}/${chapterFile.name}"
