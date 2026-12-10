@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.player
 import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.audiofx.LoudnessEnhancer
@@ -116,6 +117,7 @@ class DonghuaPlayerActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         enableEdgeToEdge()
         hideSystemBars()
 
@@ -165,7 +167,13 @@ class DonghuaPlayerActivity : BaseActivity() {
         }
     }
 
+    override fun finish() {
+        restoreOrientationAndSystemBars()
+        super.finish()
+    }
+
     override fun onDestroy() {
+        restoreOrientationAndSystemBars()
         persistCurrentProgress()
         runCatching { loudnessEnhancer?.release() }
         loudnessEnhancer = null
@@ -182,6 +190,14 @@ class DonghuaPlayerActivity : BaseActivity() {
             positionMs = player.currentPosition.coerceAtLeast(0L),
             durationMs = player.duration.coerceAtLeast(0L),
         )
+    }
+
+    private fun restoreOrientationAndSystemBars() {
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        runCatching {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
     }
 
     private fun hideSystemBars() {

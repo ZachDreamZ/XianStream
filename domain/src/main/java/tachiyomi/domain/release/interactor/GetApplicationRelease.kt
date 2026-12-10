@@ -37,17 +37,19 @@ class GetApplicationRelease(
             // tagged as something like "r1234"
             newVersion.toInt() > commitCount
         } else {
-            // Release builds: based on releases in "mihonapp/mihon" repo
-            // tagged as something like "v0.1.2"
-            val oldVersion = versionName.replace("[^\\d.]".toRegex(), "")
+            // Release/dev builds: extract all numeric segments so "0.21.3-12" and "v0.21.3.12"
+            // compare segment-by-segment ([0, 21, 3, 12]) without gluing hyphenated suffixes.
+            val digitRegex = "\\d+".toRegex()
+            val newSemVer = digitRegex.findAll(versionTag).mapNotNull { it.value.toIntOrNull() }.toList()
+            val oldSemVer = digitRegex.findAll(versionName).mapNotNull { it.value.toIntOrNull() }.toList()
+            if (newSemVer.isEmpty()) return false
 
-            val newSemVer = newVersion.split(".").map { it.toInt() }
-            val oldSemVer = oldVersion.split(".").map { it.toInt() }
-
-            oldSemVer.forEachIndexed { index, i ->
-                if (newSemVer[index] > i) {
-                    return true
-                }
+            val maxLen = maxOf(newSemVer.size, oldSemVer.size)
+            for (index in 0 until maxLen) {
+                val n = newSemVer.getOrElse(index) { 0 }
+                val o = oldSemVer.getOrElse(index) { 0 }
+                if (n > o) return true
+                if (n < o) return false
             }
 
             false

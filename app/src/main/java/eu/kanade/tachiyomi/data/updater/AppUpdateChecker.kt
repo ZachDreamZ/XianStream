@@ -38,9 +38,9 @@ class AppUpdateChecker(
 
 val GITHUB_REPO: String by lazy {
     if (isNightlyBuildType) {
-        "mihonapp/mihon-preview"
+        "ZachDreamZ/XianStream"
     } else {
-        "mihonapp/mihon"
+        "ZachDreamZ/XianStream"
     }
 }
 
