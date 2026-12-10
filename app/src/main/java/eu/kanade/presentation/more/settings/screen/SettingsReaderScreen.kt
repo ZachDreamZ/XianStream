@@ -99,7 +99,8 @@ data object SettingsReaderScreen : SearchableSettings {
                 Preference.PreferenceItem.SwitchPreference(
                     preference = prefs.idmTurboEnabled,
                     title = "Enable IDM Multi-Stream Engine",
-                    subtitle = "Splits video streams and HLS segments across parallel HTTP connections to eliminate buffering on slow networks",
+                    subtitle = "Splits video streams and HLS segments across parallel HTTP connections " +
+                        "to eliminate buffering on slow networks",
                 ),
                 Preference.PreferenceItem.ListPreference(
                     preference = prefs.idmParallelConnections,

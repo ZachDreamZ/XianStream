@@ -613,7 +613,11 @@ class DonghuaPlayerActivity : BaseActivity() {
                     },
                 ) {
                     Text(
-                        text = if (showSkipOp) "Skip OP (+${videoPrefs.skipIntroSeconds.get()}s) ⏭" else "Skip ED → Next Ep ⏭",
+                        text = if (showSkipOp) {
+                            "Skip OP (+${videoPrefs.skipIntroSeconds.get()}s) ⏭"
+                        } else {
+                            "Skip ED → Next Ep ⏭"
+                        },
                         color = Color(0xFFE8C06A),
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
