@@ -98,11 +98,15 @@ class VideoCacheManager(
                         cache = simpleCache,
                         parallelConnections = preferences.idmParallelConnections.get().coerceIn(2, 8),
                     )
-                    prefetcher.prefetchInitialSegments(
-                        playlistUrl = url,
-                        headers = video.headers,
-                        segmentCount = 6,
-                    )
+                    try {
+                        prefetcher.prefetchInitialSegments(
+                            playlistUrl = url,
+                            headers = video.headers,
+                            segmentCount = 6,
+                        )
+                    } finally {
+                        prefetcher.release()
+                    }
                 } else {
                     // Range pre-warm first N megabytes directly into SimpleCache
                     val chunkSize = 1024 * 1024L
@@ -114,7 +118,7 @@ class VideoCacheManager(
                             .header("Range", "bytes=$offset-$end")
                         video.headers?.forEach { (k, v) -> reqBuilder.header(k, v) }
                         videoOkHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                            if (!resp.isSuccessful) return@launch
+                            if (resp.code != 206) return@launch
                             val bytes = resp.body.bytes()
                             if (bytes.isEmpty()) return@launch
                             writeChunkToCache(url, offset, bytes)
@@ -143,8 +147,11 @@ class VideoCacheManager(
                 .setLength(data.size.toLong())
                 .build()
             sink.open(spec)
-            sink.write(data, 0, data.size)
-            sink.close()
+            try {
+                sink.write(data, 0, data.size)
+            } finally {
+                runCatching { sink.close() }
+            }
         }
     }
 

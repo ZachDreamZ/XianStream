@@ -41,13 +41,13 @@ object VideoOptimizationEngine {
         telemetryFlow: MutableStateFlow<IdmStreamTelemetry>? = null,
     ): ExoPlayer {
         val maxBufferMs = preferences.maxBufferSeconds.get().coerceIn(30, 300) * 1000
-        val minBufferMs = (maxBufferMs / 3).coerceAtLeast(30_000)
+        val minBufferMs = (maxBufferMs / 3).coerceIn(15_000, maxBufferMs)
 
         // 1. Low-Bandwidth + Zero-Buffer LoadControl (1.2s fast-start, time-prioritized deep cushion)
         val loadControl = DefaultLoadControl.Builder()
             .setAllocator(DefaultAllocator(/* trimOnReset = */ true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
             .setBufferDurationsMs(
-                /* minBufferMs = */ minBufferMs.coerceAtLeast(45_000),
+                /* minBufferMs = */ minBufferMs,
                 /* maxBufferMs = */ maxBufferMs,
                 /* bufferForPlaybackMs = */ 1_200,
                 /* bufferForPlaybackAfterRebufferMs = */ 2_500,

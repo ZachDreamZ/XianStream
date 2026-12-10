@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.player.engine
 
 import android.content.Context
+import java.util.Locale
 
 /**
  * Learned per-series intro/OP window recorded when a user skips an opening on any episode.
@@ -112,9 +113,9 @@ object SmartSkipController {
         val mins = (safe % 3600L) / 60L
         val secs = safe % 60L
         return if (hours > 0L) {
-            "%d:%02d:%02d".format(hours, mins, secs)
+            String.format(Locale.US, "%d:%02d:%02d", hours, mins, secs)
         } else {
-            "%d:%02d".format(mins, secs)
+            String.format(Locale.US, "%d:%02d", mins, secs)
         }
     }
 
@@ -156,7 +157,7 @@ object SmartSkipController {
             val totalSec = (remainingMs.coerceAtLeast(0L) / 1_000L)
             val mins = totalSec / 60L
             val secs = totalSec % 60L
-            "Sleep: %d:%02d".format(mins, secs)
+            String.format(Locale.US, "Sleep: %d:%02d", mins, secs)
         }
     }
 }

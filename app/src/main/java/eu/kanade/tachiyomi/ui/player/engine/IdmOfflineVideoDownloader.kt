@@ -31,6 +31,7 @@ import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.min
@@ -42,13 +43,6 @@ enum class OfflineDownloadStatus {
     COMPLETED,
     FAILED,
 }
-
-data class BatchDownloadRequest(
-    val episodeId: Long,
-    val donghuaTitle: String,
-    val episodeName: String,
-    val video: Video,
-)
 
 data class OfflineDownloadTask(
     val episodeId: Long,
@@ -127,37 +121,6 @@ class IdmOfflineVideoDownloader(
     }
 
     fun isDownloaded(episodeId: Long): Boolean = getDownloadedVideo(episodeId) != null
-
-    /**
-     * Enqueues multiple episodes (e.g. next 5 episodes or a full Donghua season).
-     * Throttled to [MAX_CONCURRENT_EPISODES] active downloads to keep battery & thermals cool.
-     */
-    fun enqueueBatch(requests: List<BatchDownloadRequest>) {
-        requests.forEach { req ->
-            startDownload(
-                episodeId = req.episodeId,
-                donghuaTitle = req.donghuaTitle,
-                episodeName = req.episodeName,
-                video = req.video,
-            )
-        }
-    }
-
-    /** Returns total bytes occupied by offline saved episodes on disk. */
-    fun getOfflineStorageUsedBytes(): Long {
-        return offlineRootDir.walkTopDown()
-            .filter { it.isFile }
-            .sumOf { it.length() }
-    }
-
-    /** Deletes a downloaded episode folder and clears its task entry cleanly. */
-    fun deleteOfflineEpisode(episodeId: Long): Boolean {
-        activeJobs.remove(episodeId)?.cancel()
-        val epDir = File(offlineRootDir, "ep_$episodeId")
-        val deleted = if (epDir.exists()) epDir.deleteRecursively() else true
-        _tasks.update { it - episodeId }
-        return deleted
-    }
 
     fun startDownload(
         episodeId: Long,
@@ -312,7 +275,7 @@ class IdmOfflineVideoDownloader(
 
         // Speed reporter loop
         val reporterJob = launch {
-            var lastBytes = 0L
+            var lastBytes = alreadyBytes
             while (true) {
                 delay(500L)
                 val nowBytes = downloadedCounter.get()
@@ -418,7 +381,7 @@ class IdmOfflineVideoDownloader(
         try {
             segments.mapIndexed { idx, segUrl ->
                 async {
-                    val segFile = File(segmentDir, String.format("%06d.ts", idx))
+                    val segFile = File(segmentDir, String.format(Locale.US, "%06d.ts", idx))
                     if (segFile.exists() && segFile.length() > 0L) {
                         downloadedCount.incrementAndGet()
                         return@async
@@ -444,7 +407,7 @@ class IdmOfflineVideoDownloader(
         val mergedFile = File(epDir, "episode.ts")
         mergedFile.outputStream().buffered().use { out ->
             for (idx in segments.indices) {
-                val segFile = File(segmentDir, String.format("%06d.ts", idx))
+                val segFile = File(segmentDir, String.format(Locale.US, "%06d.ts", idx))
                 if (segFile.exists()) {
                     segFile.inputStream().use { it.copyTo(out) }
                 }
@@ -469,6 +432,7 @@ class IdmOfflineVideoDownloader(
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
             val total = resp.body.contentLength().coerceAtLeast(0L)
             var downloaded = 0L
+            var lastReportMs = 0L
             val buffer = ByteArray(64 * 1024)
             partFile.outputStream().use { out ->
                 resp.body.byteStream().use { input ->
@@ -477,23 +441,30 @@ class IdmOfflineVideoDownloader(
                         if (read == -1) break
                         out.write(buffer, 0, read)
                         downloaded += read
-                        updateTask(
-                            OfflineDownloadTask(
-                                episodeId = episodeId,
-                                donghuaTitle = donghuaTitle,
-                                episodeName = episodeName,
-                                status = OfflineDownloadStatus.DOWNLOADING,
-                                downloadedBytes = downloaded,
-                                totalBytes = total,
-                                activeConnections = 1,
-                            ),
-                        )
+                        val now = System.currentTimeMillis()
+                        if (now - lastReportMs >= 250L) {
+                            lastReportMs = now
+                            updateTask(
+                                OfflineDownloadTask(
+                                    episodeId = episodeId,
+                                    donghuaTitle = donghuaTitle,
+                                    episodeName = episodeName,
+                                    status = OfflineDownloadStatus.DOWNLOADING,
+                                    downloadedBytes = downloaded,
+                                    totalBytes = total,
+                                    activeConnections = 1,
+                                ),
+                            )
+                        }
                     }
                 }
             }
         }
         if (finalFile.exists()) finalFile.delete()
-        partFile.renameTo(finalFile)
+        if (!partFile.renameTo(finalFile)) {
+            partFile.copyTo(finalFile, overwrite = true)
+            partFile.delete()
+        }
         return finalFile
     }
 
@@ -539,12 +510,16 @@ class IdmOfflineVideoDownloader(
                     if (!k.equals("Range", ignoreCase = true)) reqBuilder.header(k, v)
                 }
                 cacheManager.videoOkHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                    if (resp.code == 206 || resp.code == 200) {
+                    val expectedLen = end - start + 1L
+                    val isBounded200 = resp.code == 200 && start == 0L &&
+                        resp.body.contentLength() in 1L..expectedLen
+                    if (resp.code == 206 || isBounded200) {
                         return resp.body.bytes()
                     }
                     throw IOException("HTTP ${resp.code}")
                 }
             } catch (t: Throwable) {
+                if (t is CancellationException) throw t
                 lastError = t
                 attempt++
                 if (attempt < MAX_RETRIES) delay(250L * (1L shl attempt))
@@ -565,6 +540,7 @@ class IdmOfflineVideoDownloader(
                     throw IOException("HTTP ${resp.code}")
                 }
             } catch (t: Throwable) {
+                if (t is CancellationException) throw t
                 lastError = t
                 attempt++
                 if (attempt < MAX_RETRIES) delay(250L * (1L shl attempt))
@@ -573,7 +549,12 @@ class IdmOfflineVideoDownloader(
         throw IOException("Failed segment $url", lastError)
     }
 
-    private fun resolveHighestQualityHlsSegments(playlistUrl: String, headers: Headers?): List<String> {
+    private fun resolveHighestQualityHlsSegments(
+        playlistUrl: String,
+        headers: Headers?,
+        depth: Int = 0,
+    ): List<String> {
+        if (depth >= 3) return emptyList()
         val reqBuilder = Request.Builder().url(playlistUrl)
         headers?.forEach { (k, v) -> reqBuilder.header(k, v) }
         val text = cacheManager.videoOkHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
@@ -593,7 +574,7 @@ class IdmOfflineVideoDownloader(
                     }
                 }
             }
-            return bestUrl?.let { resolveHighestQualityHlsSegments(it, headers) }.orEmpty()
+            return bestUrl?.let { resolveHighestQualityHlsSegments(it, headers, depth + 1) }.orEmpty()
         }
         return lines.filterNot { it.startsWith("#") }.mapNotNull { resolveRelative(playlistUrl, it) }
     }

@@ -5,6 +5,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.SimpleCache
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -47,7 +48,7 @@ class HlsSegmentPrefetcher(
     private val prefetchedUrls = ConcurrentHashMap.newKeySet<String>()
     private val activeDownloads = AtomicInteger(0)
     private val bytesDownloadedWindow = AtomicLong(0L)
-    private var lastSampleMs = System.currentTimeMillis()
+    private val lastSampleMs = AtomicLong(System.currentTimeMillis())
     private var activeJob: Job? = null
 
     fun startPrefetching(
@@ -89,7 +90,8 @@ class HlsSegmentPrefetcher(
         prefetchedUrls.clear()
     }
 
-    private fun resolveMediaSegments(playlistUrl: String, headers: Headers?): List<String> {
+    private fun resolveMediaSegments(playlistUrl: String, headers: Headers?, depth: Int = 0): List<String> {
+        if (depth >= MAX_PLAYLIST_DEPTH) return emptyList()
         val content = fetchText(playlistUrl, headers) ?: return emptyList()
         val lines = content.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
 
@@ -109,7 +111,7 @@ class HlsSegmentPrefetcher(
                 }
             }
             val variantUrl = bestVariantUrl ?: return emptyList()
-            return resolveMediaSegments(variantUrl, headers)
+            return resolveMediaSegments(variantUrl, headers, depth + 1)
         }
 
         // Media playlist: collect all segment URIs
@@ -123,7 +125,7 @@ class HlsSegmentPrefetcher(
         headers: Headers?,
     ) {
         val semaphore = Semaphore(parallelConnections.coerceIn(2, 16))
-        lastSampleMs = System.currentTimeMillis()
+        lastSampleMs.set(System.currentTimeMillis())
         bytesDownloadedWindow.set(0L)
 
         segmentUrls.map { segUrl ->
@@ -145,6 +147,9 @@ class HlsSegmentPrefetcher(
                                 updateTelemetry()
                             }
                         }
+                    } catch (e: CancellationException) {
+                        prefetchedUrls.remove(segUrl)
+                        throw e
                     } catch (_: Throwable) {
                         prefetchedUrls.remove(segUrl)
                     } finally {
@@ -169,8 +174,11 @@ class HlsSegmentPrefetcher(
                 .setLength(data.size.toLong())
                 .build()
             sink.open(spec)
-            sink.write(data, 0, data.size)
-            sink.close()
+            try {
+                sink.write(data, 0, data.size)
+            } finally {
+                runCatching { sink.close() }
+            }
         }
     }
 
@@ -192,10 +200,10 @@ class HlsSegmentPrefetcher(
     private fun updateTelemetry() {
         val flow = telemetryFlow ?: return
         val now = System.currentTimeMillis()
-        val elapsed = (now - lastSampleMs).coerceAtLeast(1L)
-        val speed = if (elapsed >= 400L) {
+        val prev = lastSampleMs.get()
+        val elapsed = (now - prev).coerceAtLeast(1L)
+        val speed = if (elapsed >= 400L && lastSampleMs.compareAndSet(prev, now)) {
             val bytes = bytesDownloadedWindow.getAndSet(0L)
-            lastSampleMs = now
             (bytes * 1000L) / elapsed
         } else {
             flow.value.speedBytesPerSec
@@ -211,6 +219,7 @@ class HlsSegmentPrefetcher(
     }
 
     companion object {
+        private const val MAX_PLAYLIST_DEPTH = 3
         private val BANDWIDTH_REGEX = Regex("""BANDWIDTH=(\d+)""")
     }
 }

@@ -8,6 +8,7 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -168,7 +169,11 @@ class IdmMultiStreamDataSource(
         val bytesAvailableInChunk = chunkData.size - offsetInChunk
         val toRead = min(
             min(length, bytesAvailableInChunk),
-            if (bytesRemaining == C.LENGTH_UNSET.toLong()) Int.MAX_VALUE else bytesRemaining.toInt(),
+            if (bytesRemaining == C.LENGTH_UNSET.toLong()) {
+                Int.MAX_VALUE
+            } else {
+                bytesRemaining.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            },
         )
 
         System.arraycopy(chunkData, offsetInChunk, buffer, offset, toRead)
@@ -338,7 +343,10 @@ class IdmMultiStreamDataSource(
                     }
                 }
                 okHttpClient.newCall(reqBuilder.build()).execute().use { response ->
-                    if (response.code == 206 || response.code == 200) {
+                    val expectedLen = end - start + 1L
+                    val isBounded200 = response.code == 200 && start == 0L &&
+                        response.body.contentLength() in 1L..expectedLen
+                    if (response.code == 206 || isBounded200) {
                         val bytes = response.body.bytes()
                         val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(10L)
                         updateEmaLatency(elapsed)
@@ -363,6 +371,7 @@ class IdmMultiStreamDataSource(
                     throw IOException("HTTP ${response.code} for range $start-$end")
                 }
             } catch (t: Throwable) {
+                if (t is CancellationException) throw t
                 lastError = t
                 attempt++
                 if (attempt < MAX_CHUNK_RETRIES) {

@@ -23,6 +23,7 @@ import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.player.engine.ConnectionPreWarmer
 import eu.kanade.tachiyomi.ui.player.engine.IdmOfflineVideoDownloader
 import eu.kanade.tachiyomi.ui.player.engine.VideoCacheManager
+import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationPreferences
 import eu.kanade.tachiyomi.ui.player.engine.WatchProgressTracker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,6 +63,7 @@ class DonghuaPlayerViewModel(
     private val videoCacheManager: VideoCacheManager,
     private val offlineDownloader: IdmOfflineVideoDownloader,
     private val connectionPreWarmer: ConnectionPreWarmer,
+    private val videoPrefs: VideoOptimizationPreferences,
 ) : ViewModel() {
 
     @AssistedFactory
@@ -78,7 +80,9 @@ class DonghuaPlayerViewModel(
     private val mangaId: Long = savedState.get<Long>(EXTRA_MANGA_ID) ?: -1L
     private val initialChapterId: Long = savedState.get<Long>(EXTRA_CHAPTER_ID) ?: -1L
 
-    private val _state = MutableStateFlow(State())
+    private val _state = MutableStateFlow(
+        State(playbackSpeed = videoPrefs.defaultPlaybackSpeed.get().coerceIn(0.5f, 2.0f)),
+    )
     val state = _state.asStateFlow()
 
     val offlineTasks = offlineDownloader.tasks
@@ -197,7 +201,9 @@ class DonghuaPlayerViewModel(
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        _state.update { it.copy(playbackSpeed = speed) }
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        videoPrefs.defaultPlaybackSpeed.set(clamped)
+        _state.update { it.copy(playbackSpeed = clamped) }
     }
 
     private suspend fun loadEpisode(donghua: Manga, episode: Chapter) {
@@ -317,6 +323,7 @@ class DonghuaPlayerViewModel(
     }
 
     fun saveWatchProgress(positionMs: Long, durationMs: Long) {
+        if (!WatchProgressTracker.shouldPersistProgress(durationMs)) return
         val episode = _state.value.currentEpisode ?: return
         val donghua = _state.value.donghua
         val now = System.currentTimeMillis()

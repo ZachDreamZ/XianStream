@@ -72,10 +72,6 @@ class VideoOptimizationPreferences(
     val subtitleGoldAccent: Preference<Boolean> =
         preferenceStore.getBoolean("video_subtitle_gold_accent", false)
 
-    /** Automatically delete offline downloaded episode once marked watched */
-    val autoDeleteWatchedDownloads: Preference<Boolean> =
-        preferenceStore.getBoolean("video_auto_delete_watched_downloads", false)
-
     /** Automatically start the next episode after a 5-second Up Next countdown */
     val autoPlayNextEpisode: Preference<Boolean> =
         preferenceStore.getBoolean("video_auto_play_next_episode", true)

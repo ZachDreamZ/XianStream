@@ -165,6 +165,11 @@ class XianStreamPlayerEngineTest {
         repeat.shouldSyncTracker shouldBe false
         repeat.clampedSessionDeltaMs shouldBe 0L
 
+        // Unloaded episodes (durationMs <= 0) never wipe saved resume timestamps
+        WatchProgressTracker.shouldPersistProgress(0L) shouldBe false
+        WatchProgressTracker.shouldPersistProgress(-1L) shouldBe false
+        WatchProgressTracker.shouldPersistProgress(durationMs) shouldBe true
+
         // Episode number fallback for unnumbered sources
         WatchProgressTracker.resolveSyncEpisodeNumber(12.0, 11) shouldBe 12.0
         WatchProgressTracker.resolveSyncEpisodeNumber(-1.0, 4) shouldBe 5.0

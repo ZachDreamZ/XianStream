@@ -23,6 +23,9 @@ object WatchProgressTracker {
     private const val MIN_COMPLETABLE_DURATION_MS = 15_000L
     private const val MAX_SINGLE_SESSION_DELTA_MS = 4L * 60L * 60L * 1000L
 
+    /** Returns false when playback never loaded (durationMs <= 0) so saved resume timestamps aren't wiped. */
+    fun shouldPersistProgress(durationMs: Long): Boolean = durationMs > 0L
+
     fun evaluate(
         positionMs: Long,
         durationMs: Long,

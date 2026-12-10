@@ -11,7 +11,6 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Rational
 import android.view.ViewGroup
-import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -65,6 +64,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,6 +118,7 @@ class DonghuaPlayerActivity : BaseActivity() {
     private var exoPlayer: ExoPlayer? = null
     private var hlsPrefetcher: HlsSegmentPrefetcher? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var loudnessSessionId: Int = C.AUDIO_SESSION_ID_UNSET
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -232,9 +233,10 @@ class DonghuaPlayerActivity : BaseActivity() {
     private fun adjustAudioBoost(audioSessionId: Int, enabled: Boolean) {
         if (audioSessionId <= 0 || audioSessionId == C.AUDIO_SESSION_ID_UNSET) return
         runCatching {
-            if (audioSessionId == C.AUDIO_SESSION_ID_UNSET) return
-            if (loudnessEnhancer == null) {
+            if (loudnessEnhancer == null || loudnessSessionId != audioSessionId) {
+                runCatching { loudnessEnhancer?.release() }
                 loudnessEnhancer = LoudnessEnhancer(audioSessionId)
+                loudnessSessionId = audioSessionId
             }
             loudnessEnhancer?.setTargetGain(if (enabled) 900 else 0) // +9 dB (~200% perceived loudness)
             loudnessEnhancer?.enabled = enabled
@@ -265,8 +267,6 @@ class DonghuaPlayerActivity : BaseActivity() {
         val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
 
         val showTelemetry = remember { videoPrefs.showTelemetryHud.get() }
-        val losslessLocked = remember { videoPrefs.losslessQualityLock.get() }
-        val skipIntroSec = remember { videoPrefs.skipIntroSeconds.get().coerceIn(15, 180) }
 
         val telemetryFlow = remember { MutableStateFlow(IdmStreamTelemetry()) }
         val telemetry by telemetryFlow.collectAsState()
@@ -308,14 +308,20 @@ class DonghuaPlayerActivity : BaseActivity() {
         var sleepRemainingMs by remember { mutableLongStateOf(0L) }
         var streamQualityMode by remember {
             mutableStateOf(
-                if (losslessLocked) StreamQualityMode.CINEMA_HIFI else StreamQualityMode.AUTO,
+                if (videoPrefs.losslessQualityLock.get()) StreamQualityMode.CINEMA_HIFI else StreamQualityMode.AUTO,
             )
         }
         var autoSkipEnabled by remember { mutableStateOf(videoPrefs.autoSkipIntro.get()) }
         var autoPlayNextEnabled by remember { mutableStateOf(videoPrefs.autoPlayNextEpisode.get()) }
         var showCinemaSettings by remember { mutableStateOf(false) }
         var undoSkipPositionMs by remember { mutableStateOf<Long?>(null) }
-        var skipIntroSecState by remember { mutableIntStateOf(skipIntroSec) }
+        var skipIntroSecState by remember {
+            mutableIntStateOf(videoPrefs.skipIntroSeconds.get().coerceIn(15, 180))
+        }
+        val latestHasNextEpisode by rememberUpdatedState(state.hasNextEpisode)
+        val latestAutoPlayNext by rememberUpdatedState(autoPlayNextEnabled)
+        val latestSleepPreset by rememberUpdatedState(sleepPreset)
+        val latestAudioBoost by rememberUpdatedState(audioBoostEnabled)
         var subtitleGoldState by remember { mutableStateOf(videoPrefs.subtitleGoldAccent.get()) }
         var subtitleScaleState by remember {
             mutableIntStateOf(videoPrefs.subtitleScalePercent.get().coerceIn(75, 150))
@@ -355,15 +361,15 @@ class DonghuaPlayerActivity : BaseActivity() {
                     isBuffering = playbackState == Player.STATE_BUFFERING
                     if (playbackState == Player.STATE_READY) {
                         durationMs = player.duration.coerceAtLeast(0L)
-                        adjustAudioBoost(player.audioSessionId, audioBoostEnabled)
+                        adjustAudioBoost(player.audioSessionId, latestAudioBoost)
                     } else if (playbackState == Player.STATE_ENDED) {
                         onPersistProgress(player.duration.coerceAtLeast(0L), player.duration.coerceAtLeast(0L))
-                        if (sleepPreset == SleepTimerPreset.END_OF_EPISODE) {
+                        if (latestSleepPreset == SleepTimerPreset.END_OF_EPISODE) {
                             sleepPreset = SleepTimerPreset.OFF
                             sleepDeadlineMs = 0L
                             player.pause()
                             gestureBanner = "🌙 Sleep Timer: Episode Finished"
-                        } else if (state.hasNextEpisode && autoPlayNextEnabled) {
+                        } else if (latestHasNextEpisode && latestAutoPlayNext) {
                             autoNextCountdown = 5
                         }
                     }
@@ -529,8 +535,8 @@ class DonghuaPlayerActivity : BaseActivity() {
         }
 
         // Auto-hide controls while playing
-        LaunchedEffect(controlsVisible, isPlaying, showEpisodeDrawer) {
-            if (controlsVisible && isPlaying && !showEpisodeDrawer) {
+        LaunchedEffect(controlsVisible, isPlaying, showEpisodeDrawer, showCinemaSettings) {
+            if (controlsVisible && isPlaying && !showEpisodeDrawer && !showCinemaSettings) {
                 delay(3500L)
                 controlsVisible = false
             }
@@ -548,10 +554,10 @@ class DonghuaPlayerActivity : BaseActivity() {
                 .pointerInput(isLocked) {
                     detectTapGestures(
                         onTap = {
-                            if (showEpisodeDrawer) {
-                                showEpisodeDrawer = false
-                            } else {
-                                controlsVisible = !controlsVisible
+                            when {
+                                showEpisodeDrawer -> showEpisodeDrawer = false
+                                showCinemaSettings -> showCinemaSettings = false
+                                else -> controlsVisible = !controlsVisible
                             }
                         },
                         onDoubleTap = { offset ->
@@ -570,10 +576,13 @@ class DonghuaPlayerActivity : BaseActivity() {
                         },
                         onPress = {
                             if (!isLocked) {
-                                val released = tryAwaitRelease()
-                                if (isLongPress2x && released) {
-                                    isLongPress2x = false
-                                    gestureBanner = null
+                                try {
+                                    tryAwaitRelease()
+                                } finally {
+                                    if (isLongPress2x) {
+                                        isLongPress2x = false
+                                        gestureBanner = null
+                                    }
                                 }
                             }
                         },
@@ -671,14 +680,16 @@ class DonghuaPlayerActivity : BaseActivity() {
                     onClick = {
                         if (showSkipOp) {
                             opSkippedForEpisode = true
+                            val startPos = player.currentPosition
+                            undoSkipPositionMs = startPos
                             val skipSec = learnedOpWindow?.skipSeconds ?: skipIntroSecState
                             SmartSkipController.recordSeriesOp(
                                 context = this@DonghuaPlayerActivity,
                                 mangaId = state.donghua?.id,
-                                startMs = player.currentPosition,
+                                startMs = startPos,
                                 skipSeconds = skipSec,
                             )
-                            val targetMs = (player.currentPosition + skipSec * 1000L)
+                            val targetMs = (startPos + skipSec * 1000L)
                                 .coerceAtMost(durationMs.coerceAtLeast(0L))
                             player.seekTo(targetMs)
                             gestureBanner = "SKIPPED OP +${skipSec}s · LEARNED"
@@ -1074,8 +1085,8 @@ class DonghuaPlayerActivity : BaseActivity() {
                     hasPreviousEpisode = state.hasPreviousEpisode,
                     hasNextEpisode = state.hasNextEpisode,
                     showTelemetry = showTelemetry,
-                    losslessLocked = losslessLocked,
-                    skipIntroSec = skipIntroSec,
+                    losslessLocked = streamQualityMode == StreamQualityMode.CINEMA_HIFI,
+                    skipIntroSec = skipIntroSecState,
                     subtitlesEnabled = subtitlesEnabled,
                     audioBoostEnabled = audioBoostEnabled,
                     resizeLabel = currentResizeMode.second,
@@ -1111,9 +1122,19 @@ class DonghuaPlayerActivity : BaseActivity() {
                         player.seekTo((player.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L)))
                     },
                     onSkipIntro = {
-                        player.seekTo(
-                            (player.currentPosition + skipIntroSec * 1000L).coerceAtMost(durationMs.coerceAtLeast(0L)),
+                        opSkippedForEpisode = true
+                        val startPos = player.currentPosition
+                        undoSkipPositionMs = startPos
+                        SmartSkipController.recordSeriesOp(
+                            context = this@DonghuaPlayerActivity,
+                            mangaId = state.donghua?.id,
+                            startMs = startPos,
+                            skipSeconds = skipIntroSecState,
                         )
+                        player.seekTo(
+                            (startPos + skipIntroSecState * 1000L).coerceAtMost(durationMs.coerceAtLeast(0L)),
+                        )
+                        gestureBanner = "SKIPPED OP +${skipIntroSecState}s · LEARNED"
                     },
                     onScrub = { value ->
                         isScrubbing = true
