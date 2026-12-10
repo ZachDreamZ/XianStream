@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     name: Build XianStream Debug APK
@@ -27,9 +30,33 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug --no-daemon
 
-      - name: Upload XianStream APK
+      - name: Prepare lightweight arm64-v8a APK
+        run: |
+          mkdir -p release-apks
+          ARM64_APK=$(find app/build/outputs/apk/debug -name "*arm64-v8a*.apk" | head -n 1)
+          if [ -z "$ARM64_APK" ]; then
+            ARM64_APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          fi
+          cp "$ARM64_APK" release-apks/XianStream-arm64-v8a-debug.apk
+          ls -lh release-apks/XianStream-arm64-v8a-debug.apk
+
+      - name: Upload Lightweight arm64-v8a Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: XianStream-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: XianStream-arm64-v8a-debug
+          path: release-apks/XianStream-arm64-v8a-debug.apk
           retention-days: 30
+
+      - name: Publish to GitHub Releases (latest)
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: XianStream Latest Debug APK
+          body: |
+            Automated build of **XianStream** (Donghua-only video app with IDM v2 zero-buffer engine, offline multi-connection downloader, and Jade & Ink theme).
+
+            Tap **XianStream-arm64-v8a-debug.apk** below to download and install directly on Android (arm64-v8a).
+          files: release-apks/XianStream-arm64-v8a-debug.apk
+          make_latest: true
+          prerelease: false
