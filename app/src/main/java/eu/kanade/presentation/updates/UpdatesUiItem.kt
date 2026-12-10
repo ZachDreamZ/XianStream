@@ -114,7 +114,7 @@ internal fun LazyListScope.updatesUiItems(
                     selected = updatesItem.selected,
                     readProgress = updatesItem.update.lastPageRead
                         .takeIf { !updatesItem.update.read && it > 0L }
-                        ?.let { "Paused · ${SmartSkipController.formatVideoTimestamp(it)}" },
+                        ?.let { "Paused · ${SmartSkipController.formatVideoTimestamp(it.toLong())}" },
                     onLongClick = {
                         onUpdateSelected(updatesItem, !updatesItem.selected, true)
                     },

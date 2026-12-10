@@ -756,7 +756,7 @@ private fun LazyListScope.sharedChapterItems(
                     date = relativeDateText(item.chapter.dateUpload),
                     readProgress = item.chapter.lastPageRead
                         .takeIf { !item.chapter.read && it > 0L }
-                        ?.let { "Paused · ${SmartSkipController.formatVideoTimestamp(it)}" },
+                        ?.let { "Paused · ${SmartSkipController.formatVideoTimestamp(it.toLong())}" },
                     scanlator = item.chapter.scanlator.takeIf { !it.isNullOrBlank() },
                     read = item.chapter.read,
                     bookmark = item.chapter.bookmark,
