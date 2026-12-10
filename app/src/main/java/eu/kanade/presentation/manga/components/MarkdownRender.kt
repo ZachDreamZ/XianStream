@@ -293,7 +293,7 @@ private class SimpleMarkdownMarkerProcessor(
 val DISALLOWED_MARKDOWN_TYPES = arrayOf(HTML_TAG)
 
 private val HTML_DETECT_REGEX = Regex(
-    """<(?:a|br|p|ul|ol|li|b|strong|i|em|code|div|span|h[1-6])|&(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[0-9a-fA-F]+);""",
+    """<(?:a|br|p|ul|ol|li|b|strong|i|em|code|div|span|h[1-6])\b|&(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[0-9a-fA-F]+);""",
     RegexOption.IGNORE_CASE,
 )
 private val ORIGIN_REGEX = Regex("""https?://[^/\s"'<>]+""", RegexOption.IGNORE_CASE)
