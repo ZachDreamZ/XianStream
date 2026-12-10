@@ -125,10 +125,15 @@ android {
 
     splits {
         abi {
+            val targetAbi = providers.gradleProperty("targetAbi").orNull
             isEnable = true
-            isUniversalApk = true
+            isUniversalApk = targetAbi == null
             reset()
-            include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+            if (targetAbi != null) {
+                include(targetAbi)
+            } else {
+                include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+            }
         }
     }
 
