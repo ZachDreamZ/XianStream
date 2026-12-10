@@ -98,6 +98,7 @@ import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadStatus
 import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadTask
 import eu.kanade.tachiyomi.ui.player.engine.SleepTimerPreset
 import eu.kanade.tachiyomi.ui.player.engine.SmartSkipController
+import eu.kanade.tachiyomi.ui.player.engine.StreamQualityMode
 import eu.kanade.tachiyomi.ui.player.engine.TrackSelectorHelper
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationEngine
 import kotlinx.coroutines.delay
@@ -302,6 +303,15 @@ class DonghuaPlayerActivity : BaseActivity() {
         var sleepPreset by remember { mutableStateOf(SleepTimerPreset.OFF) }
         var sleepDeadlineMs by remember { mutableLongStateOf(0L) }
         var sleepRemainingMs by remember { mutableLongStateOf(0L) }
+        var streamQualityMode by remember {
+            mutableStateOf(
+                if (losslessLocked) StreamQualityMode.CINEMA_HIFI else StreamQualityMode.AUTO,
+            )
+        }
+        var autoSkipEnabled by remember { mutableStateOf(videoPrefs.autoSkipIntro.get()) }
+        val learnedOpWindow = remember(state.manga?.id, opSkippedForEpisode) {
+            SmartSkipController.getLearnedSeriesOp(this@DonghuaPlayerActivity, state.manga?.id)
+        }
 
         val activeHeadersRef = remember { AtomicReference<Headers?>(null) }
 
@@ -365,16 +375,23 @@ class DonghuaPlayerActivity : BaseActivity() {
             }
         }
 
-        // Smart Auto-Skip OP when enabled
-        LaunchedEffect(currentPositionMs, durationMs, opSkippedForEpisode) {
-            if (!opSkippedForEpisode &&
-                videoPrefs.autoSkipIntro.get() &&
-                SmartSkipController.shouldShowSkipOpPill(currentPositionMs, durationMs, opSkippedForEpisode)
+        // Universal Auto-Skip OP (uses per-series learned timestamp when available)
+        LaunchedEffect(currentPositionMs, durationMs, opSkippedForEpisode, autoSkipEnabled, learnedOpWindow) {
+            if (autoSkipEnabled &&
+                SmartSkipController.shouldAutoSkipOp(
+                    positionMs = currentPositionMs,
+                    durationMs = durationMs,
+                    opAlreadySkipped = opSkippedForEpisode,
+                    learnedWindow = learnedOpWindow,
+                )
             ) {
                 opSkippedForEpisode = true
-                val skipMs = videoPrefs.skipIntroSeconds.get().coerceIn(30, 150) * 1000L
-                player.seekTo((player.currentPosition + skipMs).coerceAtMost(durationMs.coerceAtLeast(0L)))
-                gestureBanner = "⚡ Auto-Skipped OP (+${videoPrefs.skipIntroSeconds.get()}s)"
+                val skipSec = learnedOpWindow?.skipSeconds
+                    ?: videoPrefs.skipIntroSeconds.get().coerceIn(15, 180)
+                val targetMs = (player.currentPosition + skipSec * 1000L).coerceAtMost(durationMs.coerceAtLeast(0L))
+                player.seekTo(targetMs)
+                val sourceTag = if (learnedOpWindow != null) "Learned" else "Auto"
+                gestureBanner = "⚡ $sourceTag-Skipped OP (+${skipSec}s)"
             }
         }
 
@@ -612,11 +629,18 @@ class DonghuaPlayerActivity : BaseActivity() {
                     modifier = Modifier.clickable {
                         if (showSkipOp) {
                             opSkippedForEpisode = true
-                            val skipSec = videoPrefs.skipIntroSeconds.get().coerceIn(30, 150)
-                            player.seekTo(
-                                (player.currentPosition + skipSec * 1000L).coerceAtMost(durationMs.coerceAtLeast(0L)),
+                            val skipSec = learnedOpWindow?.skipSeconds
+                                ?: videoPrefs.skipIntroSeconds.get().coerceIn(15, 180)
+                            SmartSkipController.recordSeriesOp(
+                                context = this@DonghuaPlayerActivity,
+                                mangaId = state.manga?.id,
+                                startMs = player.currentPosition,
+                                skipSeconds = skipSec,
                             )
-                            gestureBanner = "⏩ Skipped OP (+${skipSec}s)"
+                            val targetMs = (player.currentPosition + skipSec * 1000L)
+                                .coerceAtMost(durationMs.coerceAtLeast(0L))
+                            player.seekTo(targetMs)
+                            gestureBanner = "⏩ Skipped OP (+${skipSec}s · Learned)"
                         } else {
                             onNextEpisode()
                         }
@@ -635,7 +659,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                 }
             }
 
-            // Floating Sleep Timer Pill (tap to cycle Off → 15m → 30m → 45m → 60m → End of Ep)
+            // Unified Jade & Ink Quick-Control Pill Bar (1 Mbps/Hi-Fi Mode · Auto-Skip OP · Sleep Timer)
             AnimatedVisibility(
                 visible = controlsVisible && !isLocked,
                 enter = fadeIn(),
@@ -645,22 +669,73 @@ class DonghuaPlayerActivity : BaseActivity() {
                     .statusBarsPadding()
                     .padding(top = 56.dp, end = 20.dp),
             ) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = if (sleepPreset == SleepTimerPreset.OFF) Color(0xAA0D1619) else Color(0xDD0F6B50),
-                    modifier = Modifier.clickable {
-                        val next = sleepPreset.next()
-                        sleepPreset = next
-                        sleepDeadlineMs = if (next.durationMs > 0L) System.currentTimeMillis() + next.durationMs else 0L
-                        gestureBanner = "🌙 ${SmartSkipController.formatSleepCountdown(next, next.durationMs)}"
-                    },
-                ) {
-                    Text(
-                        text = "🌙 ${SmartSkipController.formatSleepCountdown(sleepPreset, sleepRemainingMs)}",
-                        color = if (sleepPreset == SleepTimerPreset.OFF) Color(0xFFA9C4BE) else Color(0xFFE8C06A),
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val modeColor = when (streamQualityMode) {
+                        StreamQualityMode.AUTO -> Color(0xCC0B1211)
+                        StreamQualityMode.SMOOTH_1MBPS -> Color(0xDD0F6B50)
+                        StreamQualityMode.CINEMA_HIFI -> Color(0xDD134E4A)
+                    }
+                    val modeTextColor = when (streamQualityMode) {
+                        StreamQualityMode.AUTO -> Color(0xFFA9C4BE)
+                        StreamQualityMode.SMOOTH_1MBPS -> Color(0xFF5EEAD4)
+                        StreamQualityMode.CINEMA_HIFI -> Color(0xFFE8C06A)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = modeColor,
+                        modifier = Modifier.clickable {
+                            val next = streamQualityMode.next()
+                            streamQualityMode = next
+                            TrackSelectorHelper.applyStreamQualityMode(player, next)
+                            gestureBanner = "📶 ${next.label}"
+                        },
+                    ) {
+                        Text(
+                            text = "📶 ${streamQualityMode.badge}",
+                            color = modeTextColor,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (autoSkipEnabled) Color(0xDD0F6B50) else Color(0xCC0B1211),
+                        modifier = Modifier.clickable {
+                            autoSkipEnabled = !autoSkipEnabled
+                            videoPrefs.autoSkipIntro.set(autoSkipEnabled)
+                            gestureBanner = if (autoSkipEnabled) "⚡ Auto-Skip OP: ON" else "⚡ Auto-Skip OP: OFF"
+                        },
+                    ) {
+                        Text(
+                            text = if (autoSkipEnabled) "⚡ Auto-OP" else "Auto-OP",
+                            color = if (autoSkipEnabled) Color(0xFFE8C06A) else Color(0xFFA9C4BE),
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (sleepPreset == SleepTimerPreset.OFF) Color(0xCC0B1211) else Color(0xDD0F6B50),
+                        modifier = Modifier.clickable {
+                            val next = sleepPreset.next()
+                            sleepPreset = next
+                            sleepDeadlineMs = if (next.durationMs > 0L) {
+                                System.currentTimeMillis() + next.durationMs
+                            } else {
+                                0L
+                            }
+                            gestureBanner = "🌙 ${SmartSkipController.formatSleepCountdown(next, next.durationMs)}"
+                        },
+                    ) {
+                        Text(
+                            text = "🌙 ${SmartSkipController.formatSleepCountdown(sleepPreset, sleepRemainingMs)}",
+                            color = if (sleepPreset == SleepTimerPreset.OFF) Color(0xFFA9C4BE) else Color(0xFFE8C06A),
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
                 }
             }
 

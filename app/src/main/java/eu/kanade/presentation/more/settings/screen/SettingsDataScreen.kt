@@ -78,7 +78,7 @@ data object SettingsDataScreen : SearchableSettings {
 
     val restorePreferenceKeyString = MR.strings.label_backup
 
-    const val HELP_URL = "https://mihon.app/docs/faq/storage"
+    const val HELP_URL = "https://github.com/ZachDreamZ/XianStream#readme"
 
     @ReadOnlyComposable
     @Composable
@@ -374,7 +374,7 @@ data object SettingsDataScreen : SearchableSettings {
                 options = exportOptions,
                 onConfirm = { options ->
                     exportOptions = options
-                    saveFileLauncher.launchOrToast(context, "mihon_library.csv")
+                    saveFileLauncher.launchOrToast(context, "xianstream_library.csv")
                 },
                 onDismissRequest = { showDialog = false },
             )

@@ -20,11 +20,59 @@ data class SelectableTrack(
 )
 
 /**
- * Helper for listing and switching Media3 Audio (Mandarin/Cantonese/JP/EN) and
- * Subtitle (.srt/.ass/.vtt/embedded) tracks, plus XianStream Jade & Gold caption styling.
+ * Live bandwidth & visual fidelity profiles switchable inside the Jade & Ink player HUD.
+ */
+enum class StreamQualityMode(val label: String, val badge: String) {
+    AUTO("Auto ABR", "Auto"),
+    SMOOTH_1MBPS("1 Mbps Smooth", "1M Smooth"),
+    CINEMA_HIFI("Cinema Hi-Fi", "Hi-Fi"),
+    ;
+
+    fun next(): StreamQualityMode {
+        val values = entries
+        return values[(ordinal + 1) % values.size]
+    }
+}
+
+/**
+ * Helper for listing and switching Media3 Audio (Mandarin/Cantonese/JP/EN),
+ * Subtitle (.srt/.ass/.vtt/embedded) tracks, live StreamQualityMode profiles,
+ * and XianStream Jade & Gold caption styling.
  */
 @OptIn(UnstableApi::class)
 object TrackSelectorHelper {
+
+    private const val LOW_BW_MAX_BITRATE_BPS = 1_100_000
+    private const val LOW_BW_MAX_WIDTH = 1280
+    private const val LOW_BW_MAX_HEIGHT = 720
+
+    fun applyStreamQualityMode(player: Player, mode: StreamQualityMode) {
+        val builder = player.trackSelectionParameters.buildUpon()
+        when (mode) {
+            StreamQualityMode.AUTO -> {
+                builder
+                    .setForceHighestSupportedBitrate(false)
+                    .setForceLowestBitrate(false)
+                    .setMaxVideoBitrate(Int.MAX_VALUE)
+                    .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+            }
+            StreamQualityMode.SMOOTH_1MBPS -> {
+                builder
+                    .setForceHighestSupportedBitrate(false)
+                    .setForceLowestBitrate(false)
+                    .setMaxVideoBitrate(LOW_BW_MAX_BITRATE_BPS)
+                    .setMaxVideoSize(LOW_BW_MAX_WIDTH, LOW_BW_MAX_HEIGHT)
+            }
+            StreamQualityMode.CINEMA_HIFI -> {
+                builder
+                    .setForceHighestSupportedBitrate(true)
+                    .setForceLowestBitrate(false)
+                    .setMaxVideoBitrate(Int.MAX_VALUE)
+                    .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+            }
+        }
+        player.trackSelectionParameters = builder.build()
+    }
 
     fun listTracks(player: Player, trackType: Int): List<SelectableTrack> {
         val result = mutableListOf<SelectableTrack>()
@@ -45,9 +93,7 @@ object TrackSelectorHelper {
                         "$langName ($rawLabel)"
                     rawLabel != null -> rawLabel
                     langName != null -> langName
-                    else -> if (trackType ==
-                        C.TRACK_TYPE_AUDIO
-                    ) {
+                    else -> if (trackType == C.TRACK_TYPE_AUDIO) {
                         "Audio ${result.size + 1}"
                     } else {
                         "Subtitle ${result.size + 1}"

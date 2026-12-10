@@ -1,5 +1,15 @@
 package eu.kanade.tachiyomi.ui.player.engine
 
+import android.content.Context
+
+/**
+ * Learned per-series intro/OP window recorded when a user skips an opening on any episode.
+ */
+data class LearnedOpWindow(
+    val startMs: Long,
+    val skipSeconds: Int,
+)
+
 /**
  * Sleep timer presets for binge-watching Donghua at night without draining battery.
  */
@@ -19,14 +29,61 @@ enum class SleepTimerPreset(val label: String, val durationMs: Long) {
 }
 
 /**
- * Smart Donghua OP/ED Skip & Sleep Timer logic for [eu.kanade.tachiyomi.ui.player.DonghuaPlayerActivity].
+ * Universal Donghua OP/ED Skip & Sleep Timer engine for [eu.kanade.tachiyomi.ui.player.DonghuaPlayerActivity].
+ *
+ * Works across any source or local video without requiring external databases:
+ * 1. Per-series learned OP memory: tapping "Skip OP" on Episode 1 stores the series' exact
+ *    OP start timestamp & skip duration so Episodes 2+ auto-skip cleanly.
+ * 2. Universal episode-length gated heuristic fallback ([3s..180s] on episodes >= 4 min).
  */
 object SmartSkipController {
 
+    private const val PREFS_NAME = "xianstream_series_intro_memory"
     private const val OP_WINDOW_START_MS = 3_000L
     private const val OP_WINDOW_END_MS = 180_000L
     private const val ED_WINDOW_BEFORE_END_MS = 90_000L
     private const val FADE_OUT_WINDOW_MS = 5_000L
+    private const val LEARNED_WINDOW_TOLERANCE_MS = 12_000L
+
+    fun recordSeriesOp(
+        context: Context,
+        mangaId: Long?,
+        startMs: Long,
+        skipSeconds: Int,
+    ) {
+        if (mangaId == null || mangaId <= 0L) return
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putLong("op_start_$mangaId", startMs.coerceIn(0L, OP_WINDOW_END_MS))
+            .putInt("op_skip_$mangaId", skipSeconds.coerceIn(15, 180))
+            .apply()
+    }
+
+    fun getLearnedSeriesOp(context: Context, mangaId: Long?): LearnedOpWindow? {
+        if (mangaId == null || mangaId <= 0L) return null
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val start = prefs.getLong("op_start_$mangaId", -1L)
+        if (start < 0L) return null
+        val skip = prefs.getInt("op_skip_$mangaId", 85).coerceIn(15, 180)
+        return LearnedOpWindow(startMs = start, skipSeconds = skip)
+    }
+
+    /** Returns true when auto-skip should fire automatically for the current playback position. */
+    fun shouldAutoSkipOp(
+        positionMs: Long,
+        durationMs: Long,
+        opAlreadySkipped: Boolean,
+        learnedWindow: LearnedOpWindow?,
+    ): Boolean {
+        if (opAlreadySkipped || durationMs < 240_000L) return false
+        return if (learnedWindow != null) {
+            val low = (learnedWindow.startMs - 1_500L).coerceAtLeast(1_500L)
+            val high = learnedWindow.startMs + LEARNED_WINDOW_TOLERANCE_MS
+            positionMs in low..high
+        } else {
+            positionMs in OP_WINDOW_START_MS..OP_WINDOW_END_MS
+        }
+    }
 
     /** Returns true when the floating "Skip OP (+Xs)" pill should be displayed. */
     fun shouldShowSkipOpPill(

@@ -43,28 +43,28 @@ object VideoOptimizationEngine {
         val maxBufferMs = preferences.maxBufferSeconds.get().coerceIn(30, 300) * 1000
         val minBufferMs = (maxBufferMs / 3).coerceAtLeast(30_000)
 
-        // 1. Ultra-Fast Start + Zero-Buffer LoadControl (1.0s start, up to 4 min & 128 MB ahead)
+        // 1. Low-Bandwidth + Zero-Buffer LoadControl (1.2s fast-start, time-prioritized deep cushion)
         val loadControl = DefaultLoadControl.Builder()
             .setAllocator(DefaultAllocator(/* trimOnReset = */ true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
             .setBufferDurationsMs(
-                /* minBufferMs = */ minBufferMs,
+                /* minBufferMs = */ minBufferMs.coerceAtLeast(45_000),
                 /* maxBufferMs = */ maxBufferMs,
-                /* bufferForPlaybackMs = */ 1_000,
-                /* bufferForPlaybackAfterRebufferMs = */ 2_000,
+                /* bufferForPlaybackMs = */ 1_200,
+                /* bufferForPlaybackAfterRebufferMs = */ 2_500,
             )
             .setTargetBufferBytes(TARGET_BUFFER_BYTES)
-            .setPrioritizeTimeOverSizeThresholds(false)
+            .setPrioritizeTimeOverSizeThresholds(true)
             .setBackBuffer(/* backBufferDurationMs = */ 30_000, /* retainBackBufferFromKeyframe = */ true)
             .build()
 
-        // 2. Lossless Quality Lock TrackSelector (never downgrades resolution on slow networks)
+        // 2. Adaptive TrackSelector (supports seamless HEVC/VP9/AV1 switching on 1 Mbps links)
         val trackSelector = DefaultTrackSelector(context).apply {
             val paramsBuilder = buildUponParameters()
+                .setAllowVideoMixedMimeTypeAdaptiveness(true)
+                .setAllowVideoNonSeamlessAdaptiveness(true)
             if (preferences.losslessQualityLock.get()) {
                 paramsBuilder
                     .setForceHighestSupportedBitrate(true)
-                    .setAllowVideoMixedMimeTypeAdaptiveness(false)
-                    .setAllowVideoNonSeamlessAdaptiveness(false)
                     .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
                     .setMaxVideoBitrate(Int.MAX_VALUE)
             }
