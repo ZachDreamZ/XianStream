@@ -309,8 +309,8 @@ class DonghuaPlayerActivity : BaseActivity() {
             )
         }
         var autoSkipEnabled by remember { mutableStateOf(videoPrefs.autoSkipIntro.get()) }
-        val learnedOpWindow = remember(state.manga?.id, opSkippedForEpisode) {
-            SmartSkipController.getLearnedSeriesOp(this@DonghuaPlayerActivity, state.manga?.id)
+        val learnedOpWindow = remember(state.donghua?.id, opSkippedForEpisode) {
+            SmartSkipController.getLearnedSeriesOp(this@DonghuaPlayerActivity, state.donghua?.id)
         }
 
         val activeHeadersRef = remember { AtomicReference<Headers?>(null) }
@@ -633,7 +633,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                                 ?: videoPrefs.skipIntroSeconds.get().coerceIn(15, 180)
                             SmartSkipController.recordSeriesOp(
                                 context = this@DonghuaPlayerActivity,
-                                mangaId = state.manga?.id,
+                                mangaId = state.donghua?.id,
                                 startMs = player.currentPosition,
                                 skipSeconds = skipSec,
                             )
