@@ -174,4 +174,20 @@ class XianStreamPlayerEngineTest {
         WatchProgressTracker.resolveSyncEpisodeNumber(12.0, 11) shouldBe 12.0
         WatchProgressTracker.resolveSyncEpisodeNumber(-1.0, 4) shouldBe 5.0
     }
+
+    @Test
+    fun `resolution cap, video codec telemetry badge, and offline download ETA compute accurately`() {
+        ResolutionCap.HD_720P.maxHeight shouldBe 720
+        ResolutionCap.LITE_360P.maxHeight shouldBe 360
+        ResolutionCap.FHD_1080P.maxBitrateBps shouldBe Int.MAX_VALUE
+
+        TrackSelectorHelper.formatVideoBadge(1080, "video/hevc", "hvc1.1.6.L120") shouldBe "1080p · HEVC"
+        TrackSelectorHelper.formatVideoBadge(720, "video/avc", "avc1.64001f") shouldBe "720p · H.264"
+        TrackSelectorHelper.formatVideoBadge(2160, "video/av01", "av01.0.12M.10") shouldBe "4K · AV1"
+        TrackSelectorHelper.formatVideoBadge(0, null, null) shouldBe null
+
+        OfflineDownloadTask.computeEtaSeconds(50_000_000L, 100_000_000L, 5_000_000L) shouldBe 10L
+        OfflineDownloadTask.computeEtaSeconds(100_000_000L, 100_000_000L, 5_000_000L) shouldBe 0L
+        OfflineDownloadTask.computeEtaSeconds(0L, 100_000_000L, 0L) shouldBe -1L
+    }
 }

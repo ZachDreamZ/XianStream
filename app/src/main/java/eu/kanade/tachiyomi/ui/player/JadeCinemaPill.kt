@@ -1,5 +1,11 @@
 package eu.kanade.tachiyomi.ui.player
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,8 +23,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -131,6 +139,56 @@ fun JadeCinemaPill(
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 0.5.sp,
+            )
+        }
+    }
+}
+
+/**
+ * Animated frosted glass telemetry capsule with pulsing jade live indicator dot.
+ */
+@Composable
+fun JadeLiveTelemetryPill(
+    text: String,
+    isActive: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val pulseTransition = rememberInfiniteTransition(label = "jade_pulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "jade_pulse_alpha",
+    )
+
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = ObsidianGlass,
+        border = BorderStroke(1.dp, if (isActive) Color(0x702DD4BF) else Color(0x408FA8A2)),
+        shadowElevation = 6.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .alpha(if (isActive) pulseAlpha else 0.55f)
+                    .clip(CircleShape)
+                    .background(if (isActive) JadeGlow else ImperialGold),
+            )
+            Text(
+                text = text,
+                color = Color(0xFFD6F7EE),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.35.sp,
             )
         }
     }

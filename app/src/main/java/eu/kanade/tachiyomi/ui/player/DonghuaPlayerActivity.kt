@@ -17,8 +17,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
@@ -84,6 +88,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -98,6 +103,7 @@ import eu.kanade.tachiyomi.ui.player.engine.HlsSegmentPrefetcher
 import eu.kanade.tachiyomi.ui.player.engine.IdmStreamTelemetry
 import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadStatus
 import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadTask
+import eu.kanade.tachiyomi.ui.player.engine.ResolutionCap
 import eu.kanade.tachiyomi.ui.player.engine.SleepTimerPreset
 import eu.kanade.tachiyomi.ui.player.engine.SmartSkipController
 import eu.kanade.tachiyomi.ui.player.engine.StreamQualityMode
@@ -314,6 +320,9 @@ class DonghuaPlayerActivity : BaseActivity() {
         var autoSkipEnabled by remember { mutableStateOf(videoPrefs.autoSkipIntro.get()) }
         var autoPlayNextEnabled by remember { mutableStateOf(videoPrefs.autoPlayNextEpisode.get()) }
         var showCinemaSettings by remember { mutableStateOf(false) }
+        var showQualitySheet by remember { mutableStateOf(false) }
+        var resolutionCap by remember { mutableStateOf(ResolutionCap.AUTO) }
+        var videoFormatBadge by remember { mutableStateOf<String?>(null) }
         var undoSkipPositionMs by remember { mutableStateOf<Long?>(null) }
         var skipIntroSecState by remember {
             mutableIntStateOf(videoPrefs.skipIntroSeconds.get().coerceIn(15, 180))
@@ -357,10 +366,15 @@ class DonghuaPlayerActivity : BaseActivity() {
                     isPlaying = playing
                 }
 
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    videoFormatBadge = TrackSelectorHelper.formatVideoBadge(player.videoFormat)
+                }
+
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     isBuffering = playbackState == Player.STATE_BUFFERING
                     if (playbackState == Player.STATE_READY) {
                         durationMs = player.duration.coerceAtLeast(0L)
+                        videoFormatBadge = TrackSelectorHelper.formatVideoBadge(player.videoFormat)
                         adjustAudioBoost(player.audioSessionId, latestAudioBoost)
                     } else if (playbackState == Player.STATE_ENDED) {
                         onPersistProgress(player.duration.coerceAtLeast(0L), player.duration.coerceAtLeast(0L))
@@ -535,8 +549,8 @@ class DonghuaPlayerActivity : BaseActivity() {
         }
 
         // Auto-hide controls while playing
-        LaunchedEffect(controlsVisible, isPlaying, showEpisodeDrawer, showCinemaSettings) {
-            if (controlsVisible && isPlaying && !showEpisodeDrawer && !showCinemaSettings) {
+        LaunchedEffect(controlsVisible, isPlaying, showEpisodeDrawer, showCinemaSettings, showQualitySheet) {
+            if (controlsVisible && isPlaying && !showEpisodeDrawer && !showCinemaSettings && !showQualitySheet) {
                 delay(3500L)
                 controlsVisible = false
             }
@@ -557,6 +571,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                             when {
                                 showEpisodeDrawer -> showEpisodeDrawer = false
                                 showCinemaSettings -> showCinemaSettings = false
+                                showQualitySheet -> showQualitySheet = false
                                 else -> controlsVisible = !controlsVisible
                             }
                         },
@@ -664,8 +679,14 @@ class DonghuaPlayerActivity : BaseActivity() {
                     SmartSkipController.shouldShowSkipEdPill(currentPositionMs, durationMs, state.hasNextEpisode)
             AnimatedVisibility(
                 visible = showSkipOp || showSkipEd,
-                enter = fadeIn(),
-                exit = fadeOut(),
+                enter = fadeIn() + scaleIn(
+                    initialScale = 0.90f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+                ),
+                exit = fadeOut() + scaleOut(targetScale = 0.92f),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = 24.dp, bottom = if (controlsVisible) 112.dp else 28.dp),
@@ -700,17 +721,35 @@ class DonghuaPlayerActivity : BaseActivity() {
                 )
             }
 
-            // Flagship Frosted Obsidian Glass Quick-Control Dock (Mode · Auto-OP · Cinema · Sleep)
+            // Flagship Frosted Obsidian Glass Quick-Control Dock (Quality · Mode · Auto-OP · Cinema · Sleep)
             AnimatedVisibility(
                 visible = controlsVisible && !isLocked,
-                enter = fadeIn(),
-                exit = fadeOut(),
+                enter = fadeIn() + scaleIn(initialScale = 0.94f),
+                exit = fadeOut() + scaleOut(targetScale = 0.94f),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
                     .padding(top = 54.dp, end = 20.dp),
             ) {
                 JadeCinemaDock {
+                    val qualityPillLabel = if (resolutionCap != ResolutionCap.AUTO) {
+                        resolutionCap.badge.uppercase()
+                    } else {
+                        videoFormatBadge?.substringBefore(" · ")?.uppercase() ?: "QUALITY"
+                    }
+                    JadeCinemaPill(
+                        label = qualityPillLabel,
+                        accent = if (showQualitySheet || resolutionCap != ResolutionCap.AUTO) {
+                            PillAccent.GOLD
+                        } else {
+                            PillAccent.NEUTRAL
+                        },
+                        onClick = {
+                            showQualitySheet = !showQualitySheet
+                            if (showQualitySheet) showCinemaSettings = false
+                        },
+                    )
+                    JadeDockDivider()
                     val modeAccent = when (streamQualityMode) {
                         StreamQualityMode.AUTO -> PillAccent.NEUTRAL
                         StreamQualityMode.SMOOTH_1MBPS -> PillAccent.JADE
@@ -740,7 +779,10 @@ class DonghuaPlayerActivity : BaseActivity() {
                     JadeCinemaPill(
                         label = "CINEMA",
                         accent = if (showCinemaSettings) PillAccent.GOLD else PillAccent.NEUTRAL,
-                        onClick = { showCinemaSettings = !showCinemaSettings },
+                        onClick = {
+                            showCinemaSettings = !showCinemaSettings
+                            if (showCinemaSettings) showQualitySheet = false
+                        },
                     )
                     JadeDockDivider()
                     JadeCinemaPill(
@@ -1027,6 +1069,91 @@ class DonghuaPlayerActivity : BaseActivity() {
                 }
             }
 
+            // Frosted Obsidian Quality & Resolution Picker Sheet (Variants + Live ABR Resolution Cap)
+            AnimatedVisibility(
+                visible = showQualitySheet && !isLocked,
+                enter = fadeIn() + scaleIn(
+                    initialScale = 0.92f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+                ),
+                exit = fadeOut() + scaleOut(targetScale = 0.94f),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 20.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xF509100F),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = "Quality & Resolution",
+                                color = Color(0xFF5EEAD4),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "✕",
+                                color = Color(0xFFA9C4BE),
+                                modifier = Modifier
+                                    .clickable { showQualitySheet = false }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                        if (state.videos.size > 1) {
+                            Text(
+                                text = "STREAM SOURCE",
+                                color = Color(0xFF8FA8A2),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                state.videos.take(4).forEachIndexed { idx, video ->
+                                    val active = idx == state.selectedVideoIndex
+                                    JadeCinemaPill(
+                                        label = video.quality.take(12).uppercase(),
+                                        accent = if (active) PillAccent.GOLD else PillAccent.NEUTRAL,
+                                        onClick = {
+                                            onSelectQuality(idx)
+                                            gestureBanner = "SOURCE: ${video.quality}"
+                                            showQualitySheet = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = "RESOLUTION CAP",
+                            color = Color(0xFF8FA8A2),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ResolutionCap.entries.forEach { cap ->
+                                JadeCinemaPill(
+                                    label = cap.badge.uppercase(),
+                                    accent = if (resolutionCap == cap) PillAccent.JADE else PillAccent.NEUTRAL,
+                                    onClick = {
+                                        resolutionCap = cap
+                                        TrackSelectorHelper.applyResolutionCap(player, cap)
+                                        gestureBanner = "QUALITY: ${cap.label.uppercase()}"
+                                        showQualitySheet = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (state.errorMessage != null) {
                 Surface(
                     modifier = Modifier
@@ -1090,6 +1217,8 @@ class DonghuaPlayerActivity : BaseActivity() {
                     subtitlesEnabled = subtitlesEnabled,
                     audioBoostEnabled = audioBoostEnabled,
                     resizeLabel = currentResizeMode.second,
+                    videoFormatBadge = videoFormatBadge,
+                    fidelityBadge = if (fidelityPreset != FidelityPreset.ORIGINAL) fidelityPreset.badge else null,
                     telemetry = telemetry,
                     onBack = onBack,
                     onEnterPiP = onEnterPiP,
@@ -1256,6 +1385,8 @@ class DonghuaPlayerActivity : BaseActivity() {
         subtitlesEnabled: Boolean,
         audioBoostEnabled: Boolean,
         resizeLabel: String,
+        videoFormatBadge: String?,
+        fidelityBadge: String?,
         telemetry: IdmStreamTelemetry,
         onBack: () -> Unit,
         onEnterPiP: () -> Unit,
@@ -1331,8 +1462,10 @@ class DonghuaPlayerActivity : BaseActivity() {
                     // One-Tap IDM Offline Download button
                     val dlLabel = when {
                         isPlayingOffline || downloadTask?.status == OfflineDownloadStatus.COMPLETED -> "✓ Offline"
-                        downloadTask?.status == OfflineDownloadStatus.DOWNLOADING ->
-                            "⬇ ${downloadTask.progressPercent}% (${downloadTask.activeConnections}x)"
+                        downloadTask?.status == OfflineDownloadStatus.DOWNLOADING -> {
+                            val eta = if (downloadTask.etaSeconds > 0L) " · ${downloadTask.etaSeconds}s" else ""
+                            "⬇ ${downloadTask.progressPercent}% (${downloadTask.activeConnections}x$eta)"
+                        }
                         downloadTask?.status == OfflineDownloadStatus.PAUSED -> "▶ Resume DL"
                         else -> "⬇ Save Offline"
                     }
@@ -1412,35 +1545,29 @@ class DonghuaPlayerActivity : BaseActivity() {
                     }
                 }
 
-                // Live IDM Zero-Buffer Telemetry Pill
+                // Live Animated Frosted-Glass Telemetry Pill
                 if (showTelemetry) {
+                    val fmtPart = videoFormatBadge?.let { "$it · " }.orEmpty()
+                    val fidelityPart = fidelityBadge?.let { " · $it" }.orEmpty()
                     val pillText = if (isPlayingOffline) {
-                        "⚡ Offline Local Playback • 0 ms Buffer • Lossless"
+                        "${fmtPart}OFFLINE LOCAL · 0ms BUF$fidelityPart"
                     } else {
                         val speedText = formatSpeed(telemetry.speedBytesPerSec)
-                        val qualityBadge = if (losslessLocked) " • Lossless" else ""
-                        val hedgeBadge = if (telemetry.hedgedSaves >
-                            0
-                        ) {
-                            " • ${telemetry.hedgedSaves} stalls killed"
+                        val qualityPart = if (losslessLocked) " · HI-FI" else ""
+                        val hedgePart = if (telemetry.hedgedSaves > 0) {
+                            " · ${telemetry.hedgedSaves} STALLS KILLED"
                         } else {
                             ""
                         }
-                        "⚡ ${telemetry.modeLabel} (${telemetry.activeConnections}/${telemetry.maxConnections}) • $speedText • +${bufferedAheadSeconds}s buf$qualityBadge$hedgeBadge"
+                        val conns = "${telemetry.activeConnections}/${telemetry.maxConnections}"
+                        "$fmtPart${telemetry.modeLabel} ($conns) · $speedText · " +
+                            "+${bufferedAheadSeconds}s$qualityPart$fidelityPart$hedgePart"
                     }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color(0xAA0E513D),
+                    JadeLiveTelemetryPill(
+                        text = pillText,
+                        isActive = isPlayingOffline || telemetry.isIdmActive,
                         modifier = Modifier.padding(start = 12.dp, top = 2.dp),
-                    ) {
-                        Text(
-                            text = pillText,
-                            color = Color(0xFFA9F7DA),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
-                    }
+                    )
                 }
             }
 

@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.player.engine
 import android.graphics.Color
 import android.graphics.Typeface
 import androidx.annotation.OptIn
+import androidx.media3.common.Format
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.CaptionStyleCompat
@@ -23,7 +24,25 @@ enum class StreamQualityMode(val label: String, val badge: String) {
 }
 
 /**
- * Helper for live StreamQualityMode profiles and XianStream Jade & Gold caption styling.
+ * Explicit resolution cap options for the in-player Quality Picker on HLS/DASH adaptive streams.
+ */
+enum class ResolutionCap(
+    val label: String,
+    val badge: String,
+    val maxWidth: Int,
+    val maxHeight: Int,
+    val maxBitrateBps: Int,
+) {
+    AUTO("Auto ABR", "Auto", Int.MAX_VALUE, Int.MAX_VALUE, Int.MAX_VALUE),
+    FHD_1080P("1080p+ Hi-Fi", "1080p+", Int.MAX_VALUE, Int.MAX_VALUE, Int.MAX_VALUE),
+    HD_720P("720p Smooth", "720p", 1280, 720, 2_500_000),
+    SD_480P("480p Saver", "480p", 854, 480, 1_100_000),
+    LITE_360P("360p Ultra-Lite", "360p", 640, 360, 650_000),
+}
+
+/**
+ * Helper for live StreamQualityMode / ResolutionCap profiles, codec telemetry formatting,
+ * and XianStream Jade & Gold caption styling.
  */
 @OptIn(UnstableApi::class)
 object TrackSelectorHelper {
@@ -58,6 +77,42 @@ object TrackSelectorHelper {
             }
         }
         player.trackSelectionParameters = builder.build()
+    }
+
+    fun applyResolutionCap(player: Player, cap: ResolutionCap) {
+        val builder = player.trackSelectionParameters.buildUpon()
+            .setForceLowestBitrate(false)
+            .setForceHighestSupportedBitrate(cap == ResolutionCap.FHD_1080P)
+            .setMaxVideoSize(cap.maxWidth, cap.maxHeight)
+            .setMaxVideoBitrate(cap.maxBitrateBps)
+        player.trackSelectionParameters = builder.build()
+    }
+
+    /** Formats active Media3 [Format] into a crisp telemetry badge like "1080p · HEVC" or "720p · H.264". */
+    fun formatVideoBadge(height: Int, sampleMimeType: String?, codecs: String?): String? {
+        if (height <= 0) return null
+        val resLabel = when {
+            height >= 2100 -> "4K"
+            height >= 1400 -> "1440p"
+            height >= 1000 -> "1080p"
+            height >= 700 -> "720p"
+            height >= 460 -> "480p"
+            else -> "${height}p"
+        }
+        val raw = (codecs ?: sampleMimeType).orEmpty().lowercase()
+        val codecLabel = when {
+            "av01" in raw || "av1" in raw -> "AV1"
+            "hvc1" in raw || "hev1" in raw || "hevc" in raw -> "HEVC"
+            "vp09" in raw || "vp9" in raw -> "VP9"
+            "avc1" in raw || "avc" in raw || "h264" in raw -> "H.264"
+            else -> null
+        }
+        return if (codecLabel != null) "$resLabel · $codecLabel" else resLabel
+    }
+
+    fun formatVideoBadge(format: Format?): String? {
+        if (format == null) return null
+        return formatVideoBadge(format.height, format.sampleMimeType, format.codecs)
     }
 
     /**

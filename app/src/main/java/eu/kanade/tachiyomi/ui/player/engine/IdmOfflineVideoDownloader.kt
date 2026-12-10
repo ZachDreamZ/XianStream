@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import logcat.LogPriority
@@ -52,6 +53,8 @@ data class OfflineDownloadTask(
     val downloadedBytes: Long = 0L,
     val totalBytes: Long = 0L,
     val speedBytesPerSec: Long = 0L,
+    val peakSpeedBytesPerSec: Long = 0L,
+    val etaSeconds: Long = -1L,
     val activeConnections: Int = 0,
     val localFilePath: String? = null,
     val errorMessage: String? = null,
@@ -61,6 +64,14 @@ data class OfflineDownloadTask(
 
     val progressPercent: Int
         get() = (progressFraction * 100f).toInt().coerceIn(0, 100)
+
+    companion object {
+        fun computeEtaSeconds(downloadedBytes: Long, totalBytes: Long, speedBytesPerSec: Long): Long {
+            if (totalBytes <= 0L || speedBytesPerSec <= 0L) return -1L
+            val remaining = (totalBytes - downloadedBytes).coerceAtLeast(0L)
+            return remaining / speedBytesPerSec
+        }
+    }
 }
 
 /**
@@ -266,6 +277,7 @@ class IdmOfflineVideoDownloader(
             min(s + chunkSize - 1, totalSize - 1) - s + 1
         }
         val downloadedCounter = AtomicLong(alreadyBytes)
+        val emaChunkMs = AtomicLong(900L)
         val activeWorkers = java.util.concurrent.atomic.AtomicInteger(0)
         val semaphore = Semaphore(connections)
         val raf = RandomAccessFile(partFile, "rw").apply {
@@ -273,13 +285,15 @@ class IdmOfflineVideoDownloader(
         }
         val fileChannel = raf.channel
 
-        // Speed reporter loop
+        // Live throughput, peak speed, and ETA reporter loop
         val reporterJob = launch {
             var lastBytes = alreadyBytes
+            var peakSpeed = 0L
             while (true) {
                 delay(500L)
                 val nowBytes = downloadedCounter.get()
-                val speed = (nowBytes - lastBytes) * 2L
+                val speed = ((nowBytes - lastBytes) * 2L).coerceAtLeast(0L)
+                if (speed > peakSpeed) peakSpeed = speed
                 lastBytes = nowBytes
                 updateTask(
                     OfflineDownloadTask(
@@ -289,7 +303,9 @@ class IdmOfflineVideoDownloader(
                         status = OfflineDownloadStatus.DOWNLOADING,
                         downloadedBytes = nowBytes,
                         totalBytes = totalSize,
-                        speedBytesPerSec = speed.coerceAtLeast(0L),
+                        speedBytesPerSec = speed,
+                        peakSpeedBytesPerSec = peakSpeed,
+                        etaSeconds = OfflineDownloadTask.computeEtaSeconds(nowBytes, totalSize, speed),
                         activeConnections = activeWorkers.get(),
                     ),
                 )
@@ -305,7 +321,10 @@ class IdmOfflineVideoDownloader(
                     semaphore.withPermit {
                         activeWorkers.incrementAndGet()
                         try {
-                            val bytes = fetchRangeBytesWithRetry(url, headers, start, end)
+                            val t0 = System.currentTimeMillis()
+                            val bytes = fetchRangeWithHedge(url, headers, start, end, emaChunkMs)
+                            val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(15L)
+                            emaChunkMs.updateAndGet { prev -> ((prev * 3L) + elapsed) / 4L }
                             // POSIX pwrite via FileChannel is thread-safe for disjoint byte ranges
                             val buf = ByteBuffer.wrap(bytes)
                             var writePos = start
@@ -405,7 +424,7 @@ class IdmOfflineVideoDownloader(
 
         // Merge segments sequentially into a single playable .ts file
         val mergedFile = File(epDir, "episode.ts")
-        mergedFile.outputStream().buffered().use { out ->
+        mergedFile.outputStream().buffered(256 * 1024).use { out ->
             for (idx in segments.indices) {
                 val segFile = File(segmentDir, String.format(Locale.US, "%06d.ts", idx))
                 if (segFile.exists()) {
@@ -468,23 +487,29 @@ class IdmOfflineVideoDownloader(
         return finalFile
     }
 
-    private fun downloadSubtitles(epDir: File, subtitles: List<SubtitleTrack>, headers: Headers?) {
-        subtitles.forEachIndexed { idx, sub ->
-            runCatching {
-                val ext = sub.url.substringBefore('?').substringAfterLast('.', "srt")
-                    .lowercase()
-                    .takeIf { it in SUBTITLE_EXTENSIONS } ?: "srt"
-                val safeLang = sub.lang.replace(Regex("[^a-zA-Z0-9_-]"), "").ifBlank { "sub$idx" }
-                val subFile = File(epDir, "subtitle.$safeLang.$ext")
-                val reqBuilder = Request.Builder().url(sub.url)
-                headers?.forEach { (k, v) -> reqBuilder.header(k, v) }
-                cacheManager.videoOkHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        subFile.writeBytes(resp.body.bytes())
+    private suspend fun downloadSubtitles(
+        epDir: File,
+        subtitles: List<SubtitleTrack>,
+        headers: Headers?,
+    ) = coroutineScope {
+        subtitles.mapIndexed { idx, sub ->
+            async {
+                runCatching {
+                    val ext = sub.url.substringBefore('?').substringAfterLast('.', "srt")
+                        .lowercase()
+                        .takeIf { it in SUBTITLE_EXTENSIONS } ?: "srt"
+                    val safeLang = sub.lang.replace(Regex("[^a-zA-Z0-9_-]"), "").ifBlank { "sub$idx" }
+                    val subFile = File(epDir, "subtitle.$safeLang.$ext")
+                    val reqBuilder = Request.Builder().url(sub.url)
+                    headers?.forEach { (k, v) -> reqBuilder.header(k, v) }
+                    cacheManager.videoOkHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            subFile.writeBytes(resp.body.bytes())
+                        }
                     }
                 }
             }
-        }
+        }.awaitAll()
     }
 
     private fun probeContentLength(url: String, headers: Headers?): Long? {
@@ -498,6 +523,39 @@ class IdmOfflineVideoDownloader(
                 resp.header("Content-Range")?.substringAfter('/', "")?.toLongOrNull()
             }
         }.getOrNull()
+    }
+
+    private suspend fun fetchRangeWithHedge(
+        url: String,
+        headers: Headers?,
+        start: Long,
+        end: Long,
+        emaChunkMs: AtomicLong,
+    ): ByteArray = coroutineScope {
+        val primary = async { fetchRangeBytesWithRetry(url, headers, start, end) }
+        val hedgeDelayMs = ((emaChunkMs.get() * 9L) / 5L).coerceIn(700L, 3_000L)
+        val timer = async {
+            delay(hedgeDelayMs)
+            Unit
+        }
+        val fast: ByteArray? = select {
+            primary.onAwait { it }
+            timer.onAwait { null }
+        }
+        timer.cancel()
+        if (fast != null) return@coroutineScope fast
+
+        val hedge = async { fetchRangeBytesWithRetry(url, headers, start, end) }
+        select {
+            primary.onAwait { bytes ->
+                hedge.cancel()
+                bytes
+            }
+            hedge.onAwait { bytes ->
+                primary.cancel()
+                bytes
+            }
+        }
     }
 
     private suspend fun fetchRangeBytesWithRetry(url: String, headers: Headers?, start: Long, end: Long): ByteArray {

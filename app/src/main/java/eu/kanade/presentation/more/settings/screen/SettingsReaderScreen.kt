@@ -10,6 +10,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import eu.kanade.presentation.more.settings.Preference
+import eu.kanade.tachiyomi.ui.player.engine.FidelityPreset
 import eu.kanade.tachiyomi.ui.player.engine.SmartSkipController
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationPreferences
 import kotlinx.coroutines.launch
@@ -191,6 +192,26 @@ data object SettingsReaderScreen : SearchableSettings {
                     preference = prefs.autoPlayNextEpisode,
                     title = "Auto-Play Next Episode",
                     subtitle = "Shows a 5-second Up Next card and launches the next episode",
+                ),
+                Preference.PreferenceItem.ListPreference(
+                    preference = prefs.videoFidelityPreset,
+                    entries = mapOf(
+                        FidelityPreset.ORIGINAL.ordinal to "Original (Unprocessed GPU)",
+                        FidelityPreset.CRISP_360P.ordinal to "Crisp 360p+ (Lifts low-res haze)",
+                        FidelityPreset.CINEMA_VIVID.ordinal to "Cinema Vivid (Rich Donghua VFX)",
+                    ),
+                    title = "GPU Video Fidelity Preset",
+                ),
+                Preference.PreferenceItem.ListPreference(
+                    preference = prefs.defaultPlaybackSpeed,
+                    entries = mapOf(
+                        0.75f to "0.75x",
+                        1.0f to "1.0x (Normal)",
+                        1.25f to "1.25x",
+                        1.5f to "1.5x",
+                        2.0f to "2.0x",
+                    ),
+                    title = "Default playback speed",
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = prefs.subtitleGoldAccent,
