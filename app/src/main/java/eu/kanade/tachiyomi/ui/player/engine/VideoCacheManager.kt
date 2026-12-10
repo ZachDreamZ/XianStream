@@ -53,8 +53,10 @@ class VideoCacheManager(
         networkHelper.client.newBuilder()
             .dispatcher(dispatcher)
             .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
-            .connectTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
+            .fastFallback(true)
             .retryOnConnectionFailure(true)
             .build()
     }
@@ -148,6 +150,6 @@ class VideoCacheManager(
 
     companion object {
         private const val CACHE_DIR_NAME = "xianstream_video_cache"
-        private const val DEFAULT_NEXT_EP_PREBUFFER_BYTES = 16L * 1024L * 1024L // 16 MB
+        private const val DEFAULT_NEXT_EP_PREBUFFER_BYTES = 6L * 1024L * 1024L // 6 MB (1 Mbps friendly)
     }
 }

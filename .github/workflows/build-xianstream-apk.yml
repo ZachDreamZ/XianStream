@@ -72,6 +72,9 @@ jobs:
           if [ "$USE_PERSISTENT_KEYSTORE" = "true" ]; then
             ./gradlew :app:assembleDebug \
               --build-cache \
+              --parallel \
+              --max-workers=4 \
+              -Dorg.gradle.vfs.watch=false \
               -PtargetAbi=arm64-v8a \
               -Penable-updater=true \
               -Pandroid.injected.signing.store.file="$KS_PATH" \
@@ -81,6 +84,9 @@ jobs:
           else
             ./gradlew :app:assembleDebug \
               --build-cache \
+              --parallel \
+              --max-workers=4 \
+              -Dorg.gradle.vfs.watch=false \
               -PtargetAbi=arm64-v8a \
               -Penable-updater=true
           fi

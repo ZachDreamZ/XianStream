@@ -2,7 +2,6 @@ import com.android.build.api.variant.ApplicationVariant
 import com.android.build.api.variant.BuildConfigField
 import com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsExtension
 import mihon.gradle.Config
-import mihon.gradle.getCurrentTime
 import mihon.gradle.getLatestCommitCount
 import mihon.gradle.getLatestCommitSha
 import mihon.gradle.getLatestCommitTime
@@ -416,7 +415,6 @@ apollo {
 val latestCommitCount = getLatestCommitCount()
 val latestCommitSha = getLatestCommitSha()
 val latestCommitTime = getLatestCommitTime()
-val currentTime = getCurrentTime()
 
 fun ApplicationVariant.buildConfigField(type: String, name: String, value: Provider<String>) {
     buildConfigFields?.put(name, value.map { BuildConfigField(type, it, null) })
@@ -425,7 +423,7 @@ fun ApplicationVariant.buildConfigField(type: String, name: String, value: Provi
 androidComponents {
     onVariants { variant ->
         val isUnstableBuild = variant.buildType == "debug" || variant.buildType == "nightly"
-        val buildTime = if (isUnstableBuild) currentTime else latestCommitTime
+        val buildTime = latestCommitTime
 
         variant.buildConfigField("String", "COMMIT_COUNT", latestCommitCount.map { "\"$it\"" })
         variant.buildConfigField("String", "COMMIT_SHA", latestCommitSha.map { "\"$it\"" })

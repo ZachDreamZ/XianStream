@@ -314,6 +314,9 @@ class DonghuaPlayerActivity : BaseActivity() {
         var undoSkipPositionMs by remember { mutableStateOf<Long?>(null) }
         var skipIntroSecState by remember { mutableIntStateOf(skipIntroSec) }
         var subtitleGoldState by remember { mutableStateOf(videoPrefs.subtitleGoldAccent.get()) }
+        var subtitleScaleState by remember {
+            mutableIntStateOf(videoPrefs.subtitleScalePercent.get().coerceIn(75, 150))
+        }
         val learnedOpWindow = remember(state.donghua?.id, opSkippedForEpisode) {
             SmartSkipController.getLearnedSeriesOp(this@DonghuaPlayerActivity, state.donghua?.id)
         }
@@ -615,6 +618,11 @@ class DonghuaPlayerActivity : BaseActivity() {
                         }
                         if (view.resizeMode != currentResizeMode.first) {
                             view.resizeMode = currentResizeMode.first
+                        }
+                        view.subtitleView?.apply {
+                            setStyle(TrackSelectorHelper.buildCaptionStyle(subtitleGoldState))
+                            val scale = subtitleScaleState / 100f
+                            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale)
                         }
                     },
                 )
@@ -987,6 +995,28 @@ class DonghuaPlayerActivity : BaseActivity() {
                                 Text(
                                     text = if (autoPlayNextEnabled) "Up Next: ON" else "Up Next: OFF",
                                     color = if (autoPlayNextEnabled) Color(0xFF5EEAD4) else Color.White,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFF141C1F),
+                                modifier = Modifier.clickable {
+                                    val nextScale = when (subtitleScaleState) {
+                                        in 0..90 -> 100
+                                        in 91..110 -> 120
+                                        in 111..130 -> 140
+                                        else -> 85
+                                    }
+                                    subtitleScaleState = nextScale
+                                    videoPrefs.subtitleScalePercent.set(nextScale)
+                                    gestureBanner = "Sub Size: $nextScale%"
+                                },
+                            ) {
+                                Text(
+                                    text = "Size: $subtitleScaleState%",
+                                    color = Color(0xFF5EEAD4),
                                     style = MaterialTheme.typography.labelSmall,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 )

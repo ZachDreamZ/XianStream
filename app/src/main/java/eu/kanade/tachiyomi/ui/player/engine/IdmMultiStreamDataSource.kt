@@ -429,6 +429,10 @@ class IdmMultiStreamDataSource(
             val downloaded = windowBytesDownloaded.getAndSet(0L)
             lastReportedSpeedBps = (downloaded * 1000L) / elapsedMs.coerceAtLeast(1L)
             lastSpeedSampleTimeMs = now
+            // Prevent 8 sockets from thrashing a ~1 Mbps link; AIMD recovers automatically on fast Wi-Fi
+            if (lastReportedSpeedBps in 1L..200_000L && effectiveLimit.get() > 3) {
+                effectiveLimit.set(3)
+            }
         }
         val completedAhead = chunkMap.values.count { it.isCompleted && !it.isCancelled }.toLong() * chunkSizeBytes
         flow.value = IdmStreamTelemetry(
