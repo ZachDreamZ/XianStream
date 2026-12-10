@@ -35,11 +35,11 @@ import eu.kanade.tachiyomi.source.donghua.LanDonghuaServerDiscovery
 import eu.kanade.tachiyomi.source.donghua.SelfHostedDonghuaSource
 import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegateImpl
 import eu.kanade.tachiyomi.ui.main.MainActivity
-import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.player.engine.AutoVideoTuner
 import eu.kanade.tachiyomi.ui.player.engine.IdmOfflineVideoDownloader
 import eu.kanade.tachiyomi.ui.player.engine.VideoCacheManager
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationPreferences
+import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.setting.track.BaseOAuthLoginActivity
 import eu.kanade.tachiyomi.util.CrashLogUtil

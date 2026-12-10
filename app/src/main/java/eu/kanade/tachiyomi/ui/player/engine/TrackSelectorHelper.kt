@@ -45,7 +45,13 @@ object TrackSelectorHelper {
                         "$langName ($rawLabel)"
                     rawLabel != null -> rawLabel
                     langName != null -> langName
-                    else -> if (trackType == C.TRACK_TYPE_AUDIO) "Audio ${result.size + 1}" else "Subtitle ${result.size + 1}"
+                    else -> if (trackType ==
+                        C.TRACK_TYPE_AUDIO
+                    ) {
+                        "Audio ${result.size + 1}"
+                    } else {
+                        "Subtitle ${result.size + 1}"
+                    }
                 }
                 result.add(
                     SelectableTrack(
