@@ -7,6 +7,8 @@ import eu.kanade.tachiyomi.source.model.MangasPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import logcat.LogPriority
+import tachiyomi.core.common.util.system.logcat
 import mihon.domain.manga.model.toDomainManga
 import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.model.Manga
@@ -74,6 +76,7 @@ abstract class BaseSourcePagingSource(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            logcat(LogPriority.ERROR, e) { "Source paging failed" }
             LoadResult.Error(e)
         }
     }

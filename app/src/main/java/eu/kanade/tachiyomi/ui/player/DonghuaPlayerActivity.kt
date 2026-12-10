@@ -1247,15 +1247,19 @@ class DonghuaPlayerActivity : BaseActivity() {
                             )
                         }
 
-                        Button(
-                            onClick = onSkipIntro,
-                            shape = RoundedCornerShape(20.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.secondary,
-                                contentColor = MaterialTheme.colorScheme.onSecondary,
-                            ),
-                        ) {
-                            Text("Skip OP +${skipIntroSec}s", fontWeight = FontWeight.Bold)
+                        val canSkipOp = durationMs >= 240_000L &&
+                            (currentPositionMs + skipIntroSec * 1000L) < (durationMs - 30_000L)
+                        if (canSkipOp) {
+                            Button(
+                                onClick = onSkipIntro,
+                                shape = RoundedCornerShape(20.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = MaterialTheme.colorScheme.onSecondary,
+                                ),
+                            ) {
+                                Text("Skip OP +${skipIntroSec}s", fontWeight = FontWeight.Bold)
+                            }
                         }
 
                         TextButton(
