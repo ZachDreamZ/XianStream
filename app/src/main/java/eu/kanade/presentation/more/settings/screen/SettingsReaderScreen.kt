@@ -50,7 +50,7 @@ data object SettingsReaderScreen : SearchableSettings {
 
         return listOf(
             Preference.PreferenceGroup(
-                title = "⚡ One-Tap Auto-Setup",
+                title = "One-Tap Auto-Setup",
                 preferenceItems = listOf(
                     Preference.PreferenceItem.TextPreference(
                         title = "Auto-Optimize for This Device & Network",

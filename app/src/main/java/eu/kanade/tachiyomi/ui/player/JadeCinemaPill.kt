@@ -209,6 +209,7 @@ fun JadeActionPill(
     goldRim: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    leadingIcon: XsIcon? = null,
 ) {
     val accent = if (goldRim) ImperialGold else JadeGlow
     Surface(
@@ -225,6 +226,9 @@ fun JadeActionPill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (leadingIcon != null) {
+                XianStreamIcon(icon = leadingIcon, size = 16.dp)
+            }
             Text(
                 text = label,
                 color = if (goldRim) Color(0xFFFFF5DC) else Color(0xFFECFEFA),
