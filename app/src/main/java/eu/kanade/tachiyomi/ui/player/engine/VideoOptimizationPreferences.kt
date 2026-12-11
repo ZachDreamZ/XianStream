@@ -9,7 +9,7 @@ import tachiyomi.core.common.preference.PreferenceStore
 /**
  * Video optimization & IDM v3 multi-connection streaming preferences for XianStream.
  * Replaces legacy manga image-optimization settings with zero-buffer video tuning,
- * Donghua OP/ED smart-skip, subtitle studio styling, and offline binge management.
+ * Donghua OP/ED smart-skip, subtitle studio styling, 60 FPS smooth pacing, and offline binge management.
  */
 @Inject
 @SingleIn(AppScope::class)
@@ -87,6 +87,10 @@ class VideoOptimizationPreferences(
     /** Eye-care warm color temperature overlay ordinal (0 = Off, 1 = Warm, 2 = Deep Amber) */
     val warmFilterPreset: Preference<Int> =
         preferenceStore.getInt("video_warm_filter_preset", WarmFilterPreset.OFF.ordinal)
+
+    /** Frame-rate & display refresh preference ordinal (0 = Auto, 1 = 60fps Priority, 2 = Max Hz) */
+    val fpsPreferenceMode: Preference<Int> =
+        preferenceStore.getInt("video_fps_preference_mode", FpsPreferenceMode.SMOOTH_60.ordinal)
 
     /** Automatically start the next episode after a 5-second Up Next countdown */
     val autoPlayNextEpisode: Preference<Boolean> =

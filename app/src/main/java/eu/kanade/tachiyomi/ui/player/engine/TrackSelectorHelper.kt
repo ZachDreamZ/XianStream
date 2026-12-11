@@ -8,8 +8,12 @@ import androidx.media3.common.Format
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.CaptionStyleCompat
+import eu.kanade.tachiyomi.source.model.Video
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Live bandwidth & visual fidelity profiles switchable inside the Jade & Ink player HUD.
@@ -27,14 +31,39 @@ enum class StreamQualityMode(val label: String, val badge: String) {
 }
 
 /**
- * Explicit resolution cap options for the in-player Quality Picker on HLS/DASH adaptive streams.
+ * Frame-rate & display refresh preference for smooth 60 FPS donghua playback.
  */
+enum class FpsPreferenceMode(val label: String, val badge: String) {
+    AUTO("Auto Match", "Auto FPS"),
+    SMOOTH_60("60fps Priority", "60 FPS"),
+    HIGH_REFRESH("Max Refresh Hz", "Max Hz"),
+    ;
+
+    fun next(): FpsPreferenceMode = entries[(ordinal + 1) % entries.size]
+
+    companion object {
+        fun fromOrdinalSafe(ordinal: Int): FpsPreferenceMode =
+            entries.getOrElse(ordinal) { SMOOTH_60 }
+    }
+}
+
 data class MediaTrackOption(
     val groupIndex: Int,
     val trackIndex: Int,
     val label: String,
     val isSelected: Boolean,
     val trackType: Int,
+)
+
+data class VideoTrackOption(
+    val groupIndex: Int,
+    val trackIndex: Int,
+    val width: Int,
+    val height: Int,
+    val frameRate: Float,
+    val bitrate: Int,
+    val label: String,
+    val isSelected: Boolean,
 )
 
 enum class ResolutionCap(
@@ -46,9 +75,9 @@ enum class ResolutionCap(
 ) {
     AUTO("Auto ABR", "Auto", Int.MAX_VALUE, Int.MAX_VALUE, Int.MAX_VALUE),
     FHD_1080P("1080p+ Hi-Fi", "1080p+", Int.MAX_VALUE, Int.MAX_VALUE, Int.MAX_VALUE),
-    HD_720P("720p Smooth", "720p", 1280, 720, 2_500_000),
-    SD_480P("480p Saver", "480p", 854, 480, 1_100_000),
-    LITE_360P("360p Ultra-Lite", "360p", 640, 360, 650_000),
+    HD_720P("720p Smooth", "720p", 1280, 720, 6_000_000),
+    SD_480P("480p Saver", "480p", 854, 480, 2_500_000),
+    LITE_360P("360p Ultra-Lite", "360p", 640, 360, 1_200_000),
 }
 
 enum class SubtitleEdgeStyle(val label: String, val badge: String) {
@@ -66,18 +95,21 @@ enum class SubtitleEdgeStyle(val label: String, val badge: String) {
 }
 
 /**
- * Helper for live StreamQualityMode / ResolutionCap profiles, codec telemetry formatting,
+ * Helper for live StreamQualityMode / ResolutionCap profiles, direct HLS/DASH video track
+ * switching, 60 FPS preference & display refresh selection, codec telemetry formatting,
  * Night Dimmer levels, and XianStream Subtitle Studio caption styling.
  */
 @OptIn(UnstableApi::class)
 object TrackSelectorHelper {
 
-    private const val LOW_BW_MAX_BITRATE_BPS = 1_100_000
+    private const val LOW_BW_MAX_BITRATE_BPS = 1_500_000
     private const val LOW_BW_MAX_WIDTH = 1280
     private const val LOW_BW_MAX_HEIGHT = 720
+    private val RESOLUTION_REGEX = Regex("(\\d{3,4})p", RegexOption.IGNORE_CASE)
 
     fun applyStreamQualityMode(player: Player, mode: StreamQualityMode) {
         val builder = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
         when (mode) {
             StreamQualityMode.AUTO -> {
                 builder
@@ -106,11 +138,186 @@ object TrackSelectorHelper {
 
     fun applyResolutionCap(player: Player, cap: ResolutionCap) {
         val builder = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
             .setForceLowestBitrate(false)
             .setForceHighestSupportedBitrate(cap == ResolutionCap.FHD_1080P)
             .setMaxVideoSize(cap.maxWidth, cap.maxHeight)
             .setMaxVideoBitrate(cap.maxBitrateBps)
         player.trackSelectionParameters = builder.build()
+    }
+
+    /**
+     * Lists all supported adaptive HLS/DASH video variants from [player] sorted highest quality & FPS first.
+     */
+    fun listVideoTracks(player: Player): List<VideoTrackOption> {
+        val result = mutableListOf<VideoTrackOption>()
+        val groups = player.currentTracks.groups
+        for (gIdx in 0 until groups.size) {
+            val group = groups[gIdx]
+            if (group.type != C.TRACK_TYPE_VIDEO) continue
+            for (tIdx in 0 until group.length) {
+                if (!group.isTrackSupported(tIdx)) continue
+                val fmt = group.getTrackFormat(tIdx)
+                val h = fmt.height.coerceAtLeast(0)
+                val fps = fmt.frameRate.takeIf { it > 0f } ?: 0f
+                val resText = when {
+                    h >= 2100 -> "4K"
+                    h > 0 -> "${h}p"
+                    else -> "Track ${result.size + 1}"
+                }
+                val fpsText = if (fps >= 45f) " ${fps.roundToInt()}fps" else ""
+                result.add(
+                    VideoTrackOption(
+                        groupIndex = gIdx,
+                        trackIndex = tIdx,
+                        width = fmt.width.coerceAtLeast(0),
+                        height = h,
+                        frameRate = fps,
+                        bitrate = fmt.bitrate.coerceAtLeast(0),
+                        label = "$resText$fpsText",
+                        isSelected = group.isTrackSelected(tIdx),
+                    ),
+                )
+            }
+        }
+        return result.sortedWith(
+            compareByDescending<VideoTrackOption> { it.height }
+                .thenByDescending { it.frameRate }
+                .thenByDescending { it.bitrate },
+        )
+    }
+
+    /**
+     * Forces ExoPlayer to switch immediately to the exact selected HLS/DASH [VideoTrackOption].
+     */
+    fun selectVideoTrack(player: Player, option: VideoTrackOption) {
+        val groups = player.currentTracks.groups
+        if (option.groupIndex !in 0 until groups.size) return
+        val group = groups[option.groupIndex]
+        val override = TrackSelectionOverride(group.mediaTrackGroup, listOf(option.trackIndex))
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setForceLowestBitrate(false)
+            .setForceHighestSupportedBitrate(false)
+            .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+            .setMaxVideoBitrate(Int.MAX_VALUE)
+            .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+            .addOverride(override)
+            .build()
+    }
+
+    /**
+     * Clears any manual video track override and restores adaptive bitrate selection.
+     */
+    fun clearVideoTrackOverride(player: Player) {
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+            .setForceLowestBitrate(false)
+            .setForceHighestSupportedBitrate(false)
+            .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+            .setMaxVideoBitrate(Int.MAX_VALUE)
+            .build()
+    }
+
+    /**
+     * Applies 60 FPS / High-Refresh track & frame-rate pacing preferences to [ExoPlayer].
+     * If a 60fps video track exists in the current adaptive playlist and [mode] prioritizes 60fps,
+     * switches cleanly to the highest-FPS track matching the current height (never fails on 24/30fps streams).
+     */
+    fun applyFpsPreference(player: ExoPlayer, mode: FpsPreferenceMode) {
+        val strategy = when (mode) {
+            FpsPreferenceMode.AUTO -> C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+            FpsPreferenceMode.SMOOTH_60, FpsPreferenceMode.HIGH_REFRESH -> C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+        }
+        runCatching { player.setVideoChangeFrameRateStrategy(strategy) }
+
+        if (mode == FpsPreferenceMode.SMOOTH_60 || mode == FpsPreferenceMode.HIGH_REFRESH) {
+            val tracks = listVideoTracks(player)
+            val currentHeight = player.videoFormat?.height?.takeIf { it > 0 }
+            val hfrCandidate = tracks
+                .filter { it.frameRate >= 48f }
+                .let { hfr ->
+                    if (currentHeight != null) {
+                        hfr.firstOrNull { it.height == currentHeight } ?: hfr.firstOrNull()
+                    } else {
+                        hfr.firstOrNull()
+                    }
+                }
+            if (hfrCandidate != null && !hfrCandidate.isSelected) {
+                selectVideoTrack(player, hfrCandidate)
+            }
+        }
+    }
+
+    /**
+     * Parses a height hint (e.g. 1080, 720, 480, 360) from an extension [Video.quality] label.
+     */
+    fun parseQualityHeight(label: String): Int {
+        val lower = label.lowercase(Locale.US)
+        if ("4k" in lower || "2160" in lower) return 2160
+        if ("1440" in lower || "2k" in lower) return 1440
+        RESOLUTION_REGEX.find(lower)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        return when {
+            "fhd" in lower || "full hd" in lower -> 1080
+            "hd" in lower -> 720
+            "sd" in lower -> 480
+            else -> 0
+        }
+    }
+
+    fun isSixtyFpsLabel(label: String): Boolean {
+        val lower = label.lowercase(Locale.US)
+        return "60fps" in lower || "60 fps" in lower || "p60" in lower || "hfr" in lower
+    }
+
+    /**
+     * When a source provides separate [Video] URLs per quality (non-adaptive MP4/single-variant HLS),
+     * resolves the best index in [videos] matching the requested [cap] and [prefer60Fps] flag.
+     */
+    fun findBestVideoIndexForCap(
+        videos: List<Video>,
+        cap: ResolutionCap,
+        prefer60Fps: Boolean = false,
+    ): Int? {
+        if (videos.size <= 1) return null
+        val parsed = videos.mapIndexed { idx, video ->
+            Triple(idx, parseQualityHeight(video.quality), isSixtyFpsLabel(video.quality))
+        }
+        val targetMaxHeight = when (cap) {
+            ResolutionCap.AUTO, ResolutionCap.FHD_1080P -> Int.MAX_VALUE
+            ResolutionCap.HD_720P -> 720
+            ResolutionCap.SD_480P -> 480
+            ResolutionCap.LITE_360P -> 360
+        }
+        val underCap = parsed.filter { (_, h, _) -> h > 0 && h <= targetMaxHeight }
+        val pool = if (underCap.isNotEmpty()) underCap else parsed.filter { it.second > 0 }
+        if (pool.isEmpty()) return null
+        val best = pool.maxWithOrNull(
+            compareBy<Triple<Int, Int, Boolean>> { it.second }
+                .thenBy { if (prefer60Fps && it.third) 1 else 0 },
+        )
+        return best?.first
+    }
+
+    /**
+     * Selects the optimal refresh rate (Hz) from [supportedRatesHz] for [mode]:
+     * - [FpsPreferenceMode.SMOOTH_60]: prefers 60Hz (or 120Hz 2x multiple if 60Hz unavailable, else closest).
+     * - [FpsPreferenceMode.HIGH_REFRESH]: picks the highest available refresh rate (90/120/144Hz).
+     * - [FpsPreferenceMode.AUTO]: returns null (let system decide).
+     */
+    fun selectBestRefreshRateHz(supportedRatesHz: List<Float>, mode: FpsPreferenceMode): Float? {
+        val valid = supportedRatesHz.filter { it > 0f }
+        if (valid.isEmpty()) return null
+        return when (mode) {
+            FpsPreferenceMode.AUTO -> null
+            FpsPreferenceMode.HIGH_REFRESH -> valid.maxOrNull()
+            FpsPreferenceMode.SMOOTH_60 -> {
+                valid.firstOrNull { abs(it - 60f) <= 1.5f }
+                    ?: valid.firstOrNull { abs(it - 120f) <= 2.0f }
+                    ?: valid.minByOrNull { abs(it - 60f) }
+            }
+        }
     }
 
     /** Keeps ResolutionCap HUD state synchronized when the user cycles StreamQualityMode. */
@@ -143,8 +350,13 @@ object TrackSelectorHelper {
         else -> 5
     }
 
-    /** Formats active Media3 [Format] into a crisp telemetry badge like "1080p · HEVC" or "720p · H.264". */
-    fun formatVideoBadge(height: Int, sampleMimeType: String?, codecs: String?): String? {
+    /** Formats active Media3 [Format] into a crisp telemetry badge like "1080p · 60fps · HEVC". */
+    fun formatVideoBadge(
+        height: Int,
+        sampleMimeType: String?,
+        codecs: String?,
+        frameRate: Float = Format.NO_VALUE.toFloat(),
+    ): String? {
         if (height <= 0) return null
         val resLabel = when {
             height >= 2100 -> "4K"
@@ -162,12 +374,13 @@ object TrackSelectorHelper {
             "avc1" in raw || "avc" in raw || "h264" in raw -> "H.264"
             else -> null
         }
-        return if (codecLabel != null) "$resLabel · $codecLabel" else resLabel
+        val fpsLabel = if (frameRate > 1f) "${frameRate.roundToInt()}fps" else null
+        return listOfNotNull(resLabel, fpsLabel, codecLabel).joinToString(" · ")
     }
 
     fun formatVideoBadge(format: Format?): String? {
         if (format == null) return null
-        return formatVideoBadge(format.height, format.sampleMimeType, format.codecs)
+        return formatVideoBadge(format.height, format.sampleMimeType, format.codecs, format.frameRate)
     }
 
     fun listMediaTracks(player: Player, trackType: Int): List<MediaTrackOption> {

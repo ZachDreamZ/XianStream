@@ -11,6 +11,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -47,6 +49,7 @@ import eu.kanade.tachiyomi.source.model.Video
 import eu.kanade.tachiyomi.ui.player.engine.AbLoopState
 import eu.kanade.tachiyomi.ui.player.engine.CinemaAudioPreset
 import eu.kanade.tachiyomi.ui.player.engine.FidelityPreset
+import eu.kanade.tachiyomi.ui.player.engine.FpsPreferenceMode
 import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadStatus
 import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadTask
 import eu.kanade.tachiyomi.ui.player.engine.PlaybackLoopController
@@ -55,6 +58,7 @@ import eu.kanade.tachiyomi.ui.player.engine.SceneBookmark
 import eu.kanade.tachiyomi.ui.player.engine.StreamDiagnosticsSnapshot
 import eu.kanade.tachiyomi.ui.player.engine.SubtitleEdgeStyle
 import eu.kanade.tachiyomi.ui.player.engine.TrackSelectorHelper
+import eu.kanade.tachiyomi.ui.player.engine.VideoTrackOption
 import eu.kanade.tachiyomi.ui.player.engine.WarmFilterPreset
 import tachiyomi.domain.chapter.model.Chapter
 import java.util.Locale
@@ -458,17 +462,35 @@ internal fun BoxScope.StreamDiagnosticsSheet(
 internal fun BoxScope.QualityResolutionSheet(
     visible: Boolean,
     player: ExoPlayer,
+    tracksRevision: Int,
     videos: List<Video>,
     selectedVideoIndex: Int,
     resolutionCap: ResolutionCap,
+    fpsMode: FpsPreferenceMode,
     subtitlesEnabled: Boolean,
     onClose: () -> Unit,
     onSelectVideoSource: (Int, Video) -> Unit,
+    onSelectVideoTrack: (VideoTrackOption) -> Unit,
+    onSelectAutoVideoTrack: () -> Unit,
     onSelectResolutionCap: (ResolutionCap) -> Unit,
+    onSelectFpsMode: (FpsPreferenceMode) -> Unit,
     onDisableSubtitles: () -> Unit,
     onSelectSubtitleTrack: (String) -> Unit,
     onSelectAudioTrack: (String) -> Unit,
 ) {
+    // Re-read tracks whenever tracksRevision increments on player.onTracksChanged
+    val videoTracks = if (tracksRevision >= 0) TrackSelectorHelper.listVideoTracks(player) else emptyList()
+    val audioTracks = if (tracksRevision >= 0) {
+        TrackSelectorHelper.listMediaTracks(player, C.TRACK_TYPE_AUDIO)
+    } else {
+        emptyList()
+    }
+    val subTracks = if (tracksRevision >= 0) {
+        TrackSelectorHelper.listMediaTracks(player, C.TRACK_TYPE_TEXT)
+    } else {
+        emptyList()
+    }
+
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn() + scaleIn(
@@ -488,6 +510,7 @@ internal fun BoxScope.QualityResolutionSheet(
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = Color(0xF509100F),
+            modifier = Modifier.widthIn(min = 280.dp, max = 420.dp),
         ) {
             Column(
                 modifier = Modifier
@@ -496,11 +519,12 @@ internal fun BoxScope.QualityResolutionSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "Quality & Resolution",
+                        text = "Quality & 60 FPS",
                         color = Color(0xFF5EEAD4),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
@@ -515,17 +539,47 @@ internal fun BoxScope.QualityResolutionSheet(
                 }
                 if (videos.size > 1) {
                     Text(
-                        text = "STREAM SOURCE",
+                        text = "STREAM SOURCE (${videos.size})",
                         color = Color(0xFF8FA8A2),
                         style = MaterialTheme.typography.labelSmall,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        videos.take(4).forEachIndexed { idx, video ->
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        videos.forEachIndexed { idx, video ->
                             val active = idx == selectedVideoIndex
                             JadeCinemaPill(
-                                label = video.quality.take(12).uppercase(),
+                                label = video.quality.take(18).uppercase(),
                                 accent = if (active) PillAccent.GOLD else PillAccent.NEUTRAL,
                                 onClick = { onSelectVideoSource(idx, video) },
+                            )
+                        }
+                    }
+                }
+                if (videoTracks.size > 1) {
+                    Text(
+                        text = "VIDEO TRACKS (${videoTracks.size})",
+                        color = Color(0xFF8FA8A2),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val hasOverride = player.trackSelectionParameters.overrides.values.any {
+                            it.type == C.TRACK_TYPE_VIDEO
+                        }
+                        JadeCinemaPill(
+                            label = "AUTO",
+                            accent = if (!hasOverride) PillAccent.GOLD else PillAccent.NEUTRAL,
+                            onClick = onSelectAutoVideoTrack,
+                        )
+                        videoTracks.forEach { track ->
+                            JadeCinemaPill(
+                                label = track.label.uppercase(),
+                                accent = if (track.isSelected) PillAccent.JADE else PillAccent.NEUTRAL,
+                                onClick = { onSelectVideoTrack(track) },
                             )
                         }
                     }
@@ -535,7 +589,10 @@ internal fun BoxScope.QualityResolutionSheet(
                     color = Color(0xFF8FA8A2),
                     style = MaterialTheme.typography.labelSmall,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     ResolutionCap.entries.forEach { cap ->
                         JadeCinemaPill(
                             label = cap.badge.uppercase(),
@@ -544,17 +601,36 @@ internal fun BoxScope.QualityResolutionSheet(
                         )
                     }
                 }
-                val audioTracks = TrackSelectorHelper.listMediaTracks(player, C.TRACK_TYPE_AUDIO)
+                Text(
+                    text = "FPS & DISPLAY REFRESH",
+                    color = Color(0xFF8FA8A2),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FpsPreferenceMode.entries.forEach { mode ->
+                        JadeCinemaPill(
+                            label = mode.badge.uppercase(),
+                            accent = if (fpsMode == mode) PillAccent.GOLD else PillAccent.NEUTRAL,
+                            onClick = { onSelectFpsMode(mode) },
+                        )
+                    }
+                }
                 if (audioTracks.size > 1) {
                     Text(
                         text = "AUDIO TRACK",
                         color = Color(0xFF8FA8A2),
                         style = MaterialTheme.typography.labelSmall,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        audioTracks.take(4).forEach { track ->
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        audioTracks.forEach { track ->
                             JadeCinemaPill(
-                                label = track.label.take(12).uppercase(),
+                                label = track.label.take(14).uppercase(),
                                 accent = if (track.isSelected) PillAccent.JADE else PillAccent.NEUTRAL,
                                 onClick = {
                                     TrackSelectorHelper.selectMediaTrack(player, track)
@@ -564,22 +640,24 @@ internal fun BoxScope.QualityResolutionSheet(
                         }
                     }
                 }
-                val subTracks = TrackSelectorHelper.listMediaTracks(player, C.TRACK_TYPE_TEXT)
                 if (subTracks.isNotEmpty()) {
                     Text(
                         text = "SUBTITLES",
                         color = Color(0xFF8FA8A2),
                         style = MaterialTheme.typography.labelSmall,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         JadeCinemaPill(
                             label = "OFF",
                             accent = if (!subtitlesEnabled) PillAccent.GOLD else PillAccent.NEUTRAL,
                             onClick = onDisableSubtitles,
                         )
-                        subTracks.take(3).forEach { track ->
+                        subTracks.forEach { track ->
                             JadeCinemaPill(
-                                label = track.label.take(10).uppercase(),
+                                label = track.label.take(14).uppercase(),
                                 accent = if (subtitlesEnabled && track.isSelected) {
                                     PillAccent.JADE
                                 } else {

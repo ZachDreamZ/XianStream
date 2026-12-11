@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BooleanPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.IntPreferenceValue
 import eu.kanade.tachiyomi.source.model.SManga
+import eu.kanade.tachiyomi.source.model.Video
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.protobuf.ProtoBuf
 import okhttp3.OkHttpClient
@@ -511,5 +512,39 @@ class XianStreamPlayerEngineTest {
             playbackSpeed = 2.0f,
             zoneId = ZoneOffset.UTC,
         ) shouldBe "13:00 · 84% · Ends 13:10"
+    }
+
+    @Test
+    fun `v6_1_1 quality picker resolution matching, 60fps badge, and refresh selector work deterministically`() {
+        // Video format badge includes live FPS when available
+        TrackSelectorHelper.formatVideoBadge(1080, "video/hevc", "hvc1.1.6.L120", 60.0f) shouldBe
+            "1080p · 60fps · HEVC"
+        TrackSelectorHelper.formatVideoBadge(720, "video/avc", "avc1.64001f", 24.0f) shouldBe
+            "720p · 24fps · H.264"
+
+        // Multi-source Video resolution & 60fps matching
+        val sources = listOf(
+            Video("u1", "1080p - Server A", "u1"),
+            Video("u2", "1080p 60fps - Server B", "u2"),
+            Video("u3", "720p Smooth", "u3"),
+            Video("u4", "480p Saver", "u4"),
+        )
+        TrackSelectorHelper.findBestVideoIndexForCap(sources, ResolutionCap.FHD_1080P, prefer60Fps = true) shouldBe 1
+        TrackSelectorHelper.findBestVideoIndexForCap(sources, ResolutionCap.HD_720P, prefer60Fps = true) shouldBe 2
+        TrackSelectorHelper.findBestVideoIndexForCap(sources, ResolutionCap.SD_480P, prefer60Fps = false) shouldBe 3
+        TrackSelectorHelper.isSixtyFpsLabel("1080p 60fps - Server B") shouldBe true
+        TrackSelectorHelper.isSixtyFpsLabel("720p Smooth") shouldBe false
+
+        // Display refresh rate selection for 60 FPS & Max Hz modes
+        val rates = listOf(60.0f, 90.0f, 120.0f)
+        TrackSelectorHelper.selectBestRefreshRateHz(rates, FpsPreferenceMode.AUTO) shouldBe null
+        TrackSelectorHelper.selectBestRefreshRateHz(rates, FpsPreferenceMode.SMOOTH_60) shouldBe 60.0f
+        TrackSelectorHelper.selectBestRefreshRateHz(rates, FpsPreferenceMode.HIGH_REFRESH) shouldBe 120.0f
+        TrackSelectorHelper.selectBestRefreshRateHz(listOf(90.0f, 120.0f), FpsPreferenceMode.SMOOTH_60) shouldBe 120.0f
+
+        FpsPreferenceMode.AUTO.next() shouldBe FpsPreferenceMode.SMOOTH_60
+        FpsPreferenceMode.SMOOTH_60.next() shouldBe FpsPreferenceMode.HIGH_REFRESH
+        FpsPreferenceMode.HIGH_REFRESH.next() shouldBe FpsPreferenceMode.AUTO
+        FpsPreferenceMode.fromOrdinalSafe(99) shouldBe FpsPreferenceMode.SMOOTH_60
     }
 }

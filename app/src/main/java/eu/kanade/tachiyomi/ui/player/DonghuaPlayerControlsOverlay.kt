@@ -100,11 +100,10 @@ internal fun PlayerControlsOverlay(
     onScrubFinished: () -> Unit,
     onPreviousEpisode: () -> Unit,
     onNextEpisode: () -> Unit,
-    onSelectQuality: (Int) -> Unit,
+    onOpenQualitySheet: () -> Unit,
     onSelectSpeed: (Float) -> Unit,
 ) {
     var speedMenuExpanded by remember { mutableStateOf(false) }
-    var qualityMenuExpanded by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -220,30 +219,15 @@ internal fun PlayerControlsOverlay(
                     }
                 }
 
-                // Quality selector
-                if (videos.size > 1) {
-                    Box {
-                        TextButton(onClick = { qualityMenuExpanded = true }) {
-                            Text(
-                                text = videos.getOrNull(selectedVideoIndex)?.quality ?: "Quality",
-                                color = MaterialTheme.colorScheme.secondary,
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = qualityMenuExpanded,
-                            onDismissRequest = { qualityMenuExpanded = false },
-                        ) {
-                            videos.forEachIndexed { idx, video ->
-                                DropdownMenuItem(
-                                    text = { Text(video.quality) },
-                                    onClick = {
-                                        qualityMenuExpanded = false
-                                        onSelectQuality(idx)
-                                    },
-                                )
-                            }
-                        }
-                    }
+                // Unified Quality & 60 FPS Sheet trigger
+                TextButton(onClick = onOpenQualitySheet) {
+                    Text(
+                        text = videoFormatBadge?.substringBefore(" · ")
+                            ?: videos.getOrNull(selectedVideoIndex)?.quality?.take(10)
+                            ?: "Quality",
+                        color = MaterialTheme.colorScheme.secondary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
 
                 TextButton(onClick = onOpenEpisodeDrawer) {
@@ -261,12 +245,11 @@ internal fun PlayerControlsOverlay(
                 }
             }
 
-            // Live Telemetry Pill + Clock / Battery / Finish-Time Strip
+            // Live Telemetry Pill + Clock / Battery / Finish-Time Strip (left-aligned, clear of right Jade dock)
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
                     .padding(start = 12.dp, end = 8.dp, top = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (showTelemetry) {

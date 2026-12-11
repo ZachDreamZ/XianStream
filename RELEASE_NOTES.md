@@ -1,5 +1,16 @@
 # XianStream Release Notes
 
+## v6.1.1 — Quality Picker Fix & 60 FPS Smooth Cinema Engine
+
+### Fixed
+- **Quality Picker Z-Order, Touch Target & Live Track Switching**: Moved the floating Jade Quick-Control Dock above the controls overlay, cleared the top-bar status strip overlap, wired the top-bar `Quality` button directly into the unified **Quality & 60 FPS** sheet, and removed the 4-item truncation limit with horizontally scrollable rows.
+- **Direct HLS/DASH Video Track Override + Multi-Source Matching**: Listed every real adaptive video track (`1080p 60fps`, `1080p`, `720p`, `480p`, `360p`) with instant `TrackSelectionOverride` switching, raised bitrate caps so 60fps streams aren't rejected, refreshed badges live via `onTracksChanged`, and auto-matched multi-URL extension `Video` sources when picking a resolution cap.
+
+### Added
+- **60 FPS Priority & Display Refresh Rate Lock (`FpsPreferenceMode`)**: Added `Auto FPS`, `60 FPS`, and `Max Hz` modes inside the Quality & 60 FPS sheet (defaulting to `60 FPS`), prioritizing 60fps tracks/sources, locking the Activity window to 60Hz (or 120Hz/Max Hz on high-refresh panels), and showing live FPS in the video badge (`1080p · 60fps · HEVC`).
+
+---
+
 ## v6.1 — Flagship Gesture & Cinema Immersion Suite
 
 ### Added
