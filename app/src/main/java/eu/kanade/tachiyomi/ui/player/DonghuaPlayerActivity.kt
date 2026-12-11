@@ -82,6 +82,7 @@ import androidx.media3.common.Metadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -99,6 +100,7 @@ import eu.kanade.tachiyomi.ui.player.engine.CinemaAudioPreset
 import eu.kanade.tachiyomi.ui.player.engine.DonghuaFidelityEnhancer
 import eu.kanade.tachiyomi.ui.player.engine.DragGestureAxis
 import eu.kanade.tachiyomi.ui.player.engine.FidelityPreset
+import eu.kanade.tachiyomi.ui.player.engine.FpsPreferenceMode
 import eu.kanade.tachiyomi.ui.player.engine.FrameCaptureHelper
 import eu.kanade.tachiyomi.ui.player.engine.HlsSegmentPrefetcher
 import eu.kanade.tachiyomi.ui.player.engine.IdmStreamTelemetry
@@ -285,6 +287,32 @@ class DonghuaPlayerActivity : BaseActivity() {
         cinemaAudioEngine.apply(audioSessionId, preset, extraBoostEnabled)
     }
 
+    private fun applyWindowRefreshRate(mode: FpsPreferenceMode): String {
+        val currentDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay
+        } ?: return mode.label
+        val modes = currentDisplay.supportedModes
+        val targetHz = TrackSelectorHelper.selectBestRefreshRateHz(modes.map { it.refreshRate }, mode)
+        val attrs = window.attributes
+        if (targetHz == null) {
+            attrs.preferredDisplayModeId = 0
+            attrs.preferredRefreshRate = 0f
+            window.attributes = attrs
+            return "Auto Refresh"
+        }
+        val bestMode = modes.minByOrNull { kotlin.math.abs(it.refreshRate - targetHz) }
+        if (bestMode != null) {
+            attrs.preferredDisplayModeId = bestMode.modeId
+            attrs.preferredRefreshRate = bestMode.refreshRate
+            window.attributes = attrs
+            return "${bestMode.refreshRate.toInt()}Hz Display"
+        }
+        return mode.label
+    }
+
     @OptIn(UnstableApi::class)
     @Composable
     private fun DonghuaPlayerScreen(
@@ -367,6 +395,10 @@ class DonghuaPlayerActivity : BaseActivity() {
         var showCinemaSettings by remember { mutableStateOf(false) }
         var showQualitySheet by remember { mutableStateOf(false) }
         var resolutionCap by remember { mutableStateOf(ResolutionCap.AUTO) }
+        var fpsMode by remember {
+            mutableStateOf(FpsPreferenceMode.fromOrdinalSafe(videoPrefs.fpsPreferenceMode.get()))
+        }
+        var tracksRevision by remember { mutableIntStateOf(0) }
         var videoFormatBadge by remember { mutableStateOf<String?>(null) }
         var undoSkipPositionMs by remember { mutableStateOf<Long?>(null) }
         var skipIntroSecState by remember {
@@ -454,6 +486,11 @@ class DonghuaPlayerActivity : BaseActivity() {
                 }
 
                 override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    videoFormatBadge = TrackSelectorHelper.formatVideoBadge(player.videoFormat)
+                }
+
+                override fun onTracksChanged(tracks: Tracks) {
+                    tracksRevision += 1
                     videoFormatBadge = TrackSelectorHelper.formatVideoBadge(player.videoFormat)
                 }
 
@@ -720,6 +757,12 @@ class DonghuaPlayerActivity : BaseActivity() {
         LaunchedEffect(state.playbackSpeed, holdSpeedOverride) {
             val activeSpeed = holdSpeedOverride ?: state.playbackSpeed
             player.playbackParameters = PlaybackParameters(activeSpeed)
+        }
+
+        // Apply 60 FPS / High-Refresh display lock & HFR video track priority
+        LaunchedEffect(player, fpsMode, tracksRevision) {
+            applyWindowRefreshRate(fpsMode)
+            TrackSelectorHelper.applyFpsPreference(player, fpsMode)
         }
 
         // Toggle subtitles via Media3 TrackSelectionParameters
@@ -1094,94 +1137,6 @@ class DonghuaPlayerActivity : BaseActivity() {
                 )
             }
 
-            // Flagship Frosted Obsidian Glass Quick-Control Dock (Quality · Mode · Auto-OP · Cinema · Sleep)
-            AnimatedVisibility(
-                visible = controlsVisible && !isLocked,
-                enter = fadeIn() + scaleIn(initialScale = 0.94f),
-                exit = fadeOut() + scaleOut(targetScale = 0.94f),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(top = 54.dp, end = 20.dp),
-            ) {
-                JadeCinemaDock {
-                    val qualityPillLabel = if (resolutionCap != ResolutionCap.AUTO) {
-                        resolutionCap.badge.uppercase()
-                    } else {
-                        videoFormatBadge?.substringBefore(" · ")?.uppercase() ?: "QUALITY"
-                    }
-                    JadeCinemaPill(
-                        label = qualityPillLabel,
-                        accent = if (showQualitySheet || resolutionCap != ResolutionCap.AUTO) {
-                            PillAccent.GOLD
-                        } else {
-                            PillAccent.NEUTRAL
-                        },
-                        onClick = {
-                            showQualitySheet = !showQualitySheet
-                            if (showQualitySheet) showCinemaSettings = false
-                        },
-                    )
-                    JadeDockDivider()
-                    val modeAccent = when (streamQualityMode) {
-                        StreamQualityMode.AUTO -> PillAccent.NEUTRAL
-                        StreamQualityMode.SMOOTH_1MBPS -> PillAccent.JADE
-                        StreamQualityMode.CINEMA_HIFI -> PillAccent.GOLD
-                    }
-                    JadeCinemaPill(
-                        label = streamQualityMode.badge.uppercase(),
-                        accent = modeAccent,
-                        onClick = {
-                            val next = streamQualityMode.next()
-                            streamQualityMode = next
-                            resolutionCap = TrackSelectorHelper.syncResolutionCapForMode(next)
-                            TrackSelectorHelper.applyStreamQualityMode(player, next)
-                            gestureBanner = GestureToast(null, next.label.uppercase())
-                        },
-                    )
-                    JadeDockDivider()
-                    JadeCinemaPill(
-                        label = "AUTO-OP",
-                        accent = if (autoSkipEnabled) PillAccent.JADE else PillAccent.NEUTRAL,
-                        onClick = {
-                            autoSkipEnabled = !autoSkipEnabled
-                            videoPrefs.autoSkipIntro.set(autoSkipEnabled)
-                            gestureBanner = GestureToast(
-                                XsIcon.BOLT,
-                                if (autoSkipEnabled) "AUTO-SKIP OP · ON" else "AUTO-SKIP OP · OFF",
-                            )
-                        },
-                    )
-                    JadeDockDivider()
-                    JadeCinemaPill(
-                        label = "CINEMA",
-                        accent = if (showCinemaSettings) PillAccent.GOLD else PillAccent.NEUTRAL,
-                        onClick = {
-                            showCinemaSettings = !showCinemaSettings
-                            if (showCinemaSettings) showQualitySheet = false
-                        },
-                    )
-                    JadeDockDivider()
-                    JadeCinemaPill(
-                        label = SmartSkipController.formatSleepCountdown(sleepPreset, sleepRemainingMs).uppercase(),
-                        accent = if (sleepPreset == SleepTimerPreset.OFF) PillAccent.NEUTRAL else PillAccent.JADE,
-                        onClick = {
-                            val next = sleepPreset.next()
-                            sleepPreset = next
-                            sleepDeadlineMs = if (next.durationMs > 0L) {
-                                System.currentTimeMillis() + next.durationMs
-                            } else {
-                                0L
-                            }
-                            gestureBanner = GestureToast(
-                                XsIcon.MOON,
-                                SmartSkipController.formatSleepCountdown(next, next.durationMs).uppercase(),
-                            )
-                        },
-                    )
-                }
-            }
-
             // Gesture Feedback Pill (Brightness / Volume / Double-Tap Seek / 2x Hold)
             AnimatedVisibility(
                 visible = gestureBanner != null,
@@ -1454,9 +1409,101 @@ class DonghuaPlayerActivity : BaseActivity() {
                     },
                     onPreviousEpisode = onPreviousEpisode,
                     onNextEpisode = onNextEpisode,
-                    onSelectQuality = { idx -> onSelectQuality(idx, player.currentPosition.coerceAtLeast(0L)) },
+                    onOpenQualitySheet = {
+                        showQualitySheet = true
+                        showCinemaSettings = false
+                    },
                     onSelectSpeed = onSelectSpeed,
                 )
+            }
+
+            // Flagship Frosted Obsidian Glass Quick-Control Dock (Quality · Mode · Auto-OP · Cinema · Sleep)
+            AnimatedVisibility(
+                visible = controlsVisible && !isLocked && !showQualitySheet &&
+                    !showCinemaSettings && !showEpisodeDrawer,
+                enter = fadeIn() + scaleIn(initialScale = 0.94f),
+                exit = fadeOut() + scaleOut(targetScale = 0.94f),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 54.dp, end = 20.dp),
+            ) {
+                JadeCinemaDock {
+                    val qualityPillLabel = if (resolutionCap != ResolutionCap.AUTO) {
+                        resolutionCap.badge.uppercase()
+                    } else {
+                        videoFormatBadge?.substringBefore(" · ")?.uppercase() ?: "QUALITY"
+                    }
+                    JadeCinemaPill(
+                        label = qualityPillLabel,
+                        accent = if (showQualitySheet || resolutionCap != ResolutionCap.AUTO) {
+                            PillAccent.GOLD
+                        } else {
+                            PillAccent.NEUTRAL
+                        },
+                        onClick = {
+                            showQualitySheet = !showQualitySheet
+                            if (showQualitySheet) showCinemaSettings = false
+                        },
+                    )
+                    JadeDockDivider()
+                    val modeAccent = when (streamQualityMode) {
+                        StreamQualityMode.AUTO -> PillAccent.NEUTRAL
+                        StreamQualityMode.SMOOTH_1MBPS -> PillAccent.JADE
+                        StreamQualityMode.CINEMA_HIFI -> PillAccent.GOLD
+                    }
+                    JadeCinemaPill(
+                        label = streamQualityMode.badge.uppercase(),
+                        accent = modeAccent,
+                        onClick = {
+                            val next = streamQualityMode.next()
+                            streamQualityMode = next
+                            resolutionCap = TrackSelectorHelper.syncResolutionCapForMode(next)
+                            TrackSelectorHelper.applyStreamQualityMode(player, next)
+                            gestureBanner = GestureToast(null, next.label.uppercase())
+                        },
+                    )
+                    JadeDockDivider()
+                    JadeCinemaPill(
+                        label = "AUTO-OP",
+                        accent = if (autoSkipEnabled) PillAccent.JADE else PillAccent.NEUTRAL,
+                        onClick = {
+                            autoSkipEnabled = !autoSkipEnabled
+                            videoPrefs.autoSkipIntro.set(autoSkipEnabled)
+                            gestureBanner = GestureToast(
+                                XsIcon.BOLT,
+                                if (autoSkipEnabled) "AUTO-SKIP OP · ON" else "AUTO-SKIP OP · OFF",
+                            )
+                        },
+                    )
+                    JadeDockDivider()
+                    JadeCinemaPill(
+                        label = "CINEMA",
+                        accent = if (showCinemaSettings) PillAccent.GOLD else PillAccent.NEUTRAL,
+                        onClick = {
+                            showCinemaSettings = !showCinemaSettings
+                            if (showCinemaSettings) showQualitySheet = false
+                        },
+                    )
+                    JadeDockDivider()
+                    JadeCinemaPill(
+                        label = SmartSkipController.formatSleepCountdown(sleepPreset, sleepRemainingMs).uppercase(),
+                        accent = if (sleepPreset == SleepTimerPreset.OFF) PillAccent.NEUTRAL else PillAccent.JADE,
+                        onClick = {
+                            val next = sleepPreset.next()
+                            sleepPreset = next
+                            sleepDeadlineMs = if (next.durationMs > 0L) {
+                                System.currentTimeMillis() + next.durationMs
+                            } else {
+                                0L
+                            }
+                            gestureBanner = GestureToast(
+                                XsIcon.MOON,
+                                SmartSkipController.formatSleepCountdown(next, next.durationMs).uppercase(),
+                            )
+                        },
+                    )
+                }
             }
 
             CinemaSettingsSheet(
@@ -1670,9 +1717,11 @@ class DonghuaPlayerActivity : BaseActivity() {
             QualityResolutionSheet(
                 visible = showQualitySheet && !isLocked,
                 player = player,
+                tracksRevision = tracksRevision,
                 videos = state.videos,
                 selectedVideoIndex = state.selectedVideoIndex,
                 resolutionCap = resolutionCap,
+                fpsMode = fpsMode,
                 subtitlesEnabled = subtitlesEnabled,
                 onClose = { showQualitySheet = false },
                 onSelectVideoSource = { idx, video ->
@@ -1680,11 +1729,46 @@ class DonghuaPlayerActivity : BaseActivity() {
                     gestureBanner = GestureToast(null, "SOURCE: ${video.quality}")
                     showQualitySheet = false
                 },
+                onSelectVideoTrack = { track ->
+                    TrackSelectorHelper.selectVideoTrack(player, track)
+                    resolutionCap = ResolutionCap.AUTO
+                    gestureBanner = GestureToast(null, "QUALITY: ${track.label.uppercase()}")
+                    showQualitySheet = false
+                },
+                onSelectAutoVideoTrack = {
+                    TrackSelectorHelper.clearVideoTrackOverride(player)
+                    resolutionCap = ResolutionCap.AUTO
+                    streamQualityMode = StreamQualityMode.AUTO
+                    gestureBanner = GestureToast(null, "QUALITY: AUTO ABR")
+                    showQualitySheet = false
+                },
                 onSelectResolutionCap = { cap ->
                     resolutionCap = cap
                     streamQualityMode = TrackSelectorHelper.syncModeForResolutionCap(cap)
                     TrackSelectorHelper.applyResolutionCap(player, cap)
+                    val adaptiveTracks = TrackSelectorHelper.listVideoTracks(player)
+                    if (adaptiveTracks.size <= 1 && state.videos.size > 1) {
+                        val prefer60 = fpsMode != FpsPreferenceMode.AUTO
+                        val matchedIdx = TrackSelectorHelper.findBestVideoIndexForCap(state.videos, cap, prefer60)
+                        if (matchedIdx != null && matchedIdx != state.selectedVideoIndex) {
+                            onSelectQuality(matchedIdx, player.currentPosition.coerceAtLeast(0L))
+                        }
+                    }
                     gestureBanner = GestureToast(null, "QUALITY: ${cap.label.uppercase()}")
+                    showQualitySheet = false
+                },
+                onSelectFpsMode = { mode ->
+                    fpsMode = mode
+                    videoPrefs.fpsPreferenceMode.set(mode.ordinal)
+                    val hzLabel = applyWindowRefreshRate(mode)
+                    TrackSelectorHelper.applyFpsPreference(player, mode)
+                    if (mode != FpsPreferenceMode.AUTO && state.videos.size > 1) {
+                        val hfrIdx = state.videos.indexOfFirst { TrackSelectorHelper.isSixtyFpsLabel(it.quality) }
+                        if (hfrIdx >= 0 && hfrIdx != state.selectedVideoIndex) {
+                            onSelectQuality(hfrIdx, player.currentPosition.coerceAtLeast(0L))
+                        }
+                    }
+                    gestureBanner = GestureToast(XsIcon.BOLT, "${mode.badge.uppercase()} · $hzLabel")
                     showQualitySheet = false
                 },
                 onDisableSubtitles = {
