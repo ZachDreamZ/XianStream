@@ -4,6 +4,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import java.util.Locale
 
 /**
  * Real-time empirical stream & hardware telemetry snapshot ("Stats for Nerds").
@@ -97,7 +98,7 @@ object StreamDiagnosticsHelper {
     fun formatBitrate(bitrateBps: Int): String {
         if (bitrateBps <= 0) return "VBR / Auto"
         val mbps = bitrateBps / 1_000_000.0
-        return if (mbps >= 1.0) "%.2f Mbps".format(mbps) else "${bitrateBps / 1000} kbps"
+        return if (mbps >= 1.0) String.format(Locale.US, "%.2f Mbps", mbps) else "${bitrateBps / 1000} kbps"
     }
 
     fun formatChannelLayout(channelCount: Int): String = when (channelCount) {
@@ -111,13 +112,13 @@ object StreamDiagnosticsHelper {
 
     fun formatFps(fps: Float): String {
         val rounded = (fps * 10f).toInt() / 10f
-        return if (rounded % 1f == 0f) rounded.toInt().toString() else "%.1f".format(rounded)
+        return if (rounded % 1f == 0f) rounded.toInt().toString() else String.format(Locale.US, "%.1f", rounded)
     }
 
     private fun formatSpeedBps(bytesPerSec: Long): String {
         if (bytesPerSec <= 0L) return "0 KB/s"
         val mb = bytesPerSec / (1024.0 * 1024.0)
-        return if (mb >= 1.0) "%.1f MB/s".format(mb) else "${bytesPerSec / 1024L} KB/s"
+        return if (mb >= 1.0) String.format(Locale.US, "%.1f MB/s", mb) else "${bytesPerSec / 1024L} KB/s"
     }
 
     fun formatClipboardReport(s: StreamDiagnosticsSnapshot): String = buildString {

@@ -13,6 +13,7 @@ import io.kotest.matchers.shouldBe
 import kotlinx.serialization.protobuf.ProtoBuf
 import okio.Buffer
 import org.junit.jupiter.api.Test
+import java.util.Locale
 import org.junit.jupiter.api.parallel.Execution
 import org.junit.jupiter.api.parallel.ExecutionMode
 
@@ -308,5 +309,51 @@ class XianStreamPlayerEngineTest {
         battery.effectivePreset shouldBe FidelityPreset.ORIGINAL
         battery.throttled shouldBe true
         battery.reason shouldBe "Battery Saver"
+    }
+
+    @Test
+    fun `v5_5_2 resolution cap and stream quality mode stay bidirectionally synchronized`() {
+        TrackSelectorHelper.syncResolutionCapForMode(StreamQualityMode.CINEMA_HIFI) shouldBe ResolutionCap.FHD_1080P
+        TrackSelectorHelper.syncResolutionCapForMode(StreamQualityMode.SMOOTH_1MBPS) shouldBe ResolutionCap.SD_480P
+        TrackSelectorHelper.syncResolutionCapForMode(StreamQualityMode.AUTO) shouldBe ResolutionCap.AUTO
+
+        TrackSelectorHelper.syncModeForResolutionCap(ResolutionCap.FHD_1080P) shouldBe StreamQualityMode.CINEMA_HIFI
+        TrackSelectorHelper.syncModeForResolutionCap(ResolutionCap.HD_720P) shouldBe StreamQualityMode.AUTO
+        TrackSelectorHelper.syncModeForResolutionCap(ResolutionCap.SD_480P) shouldBe StreamQualityMode.SMOOTH_1MBPS
+        TrackSelectorHelper.syncModeForResolutionCap(ResolutionCap.LITE_360P) shouldBe StreamQualityMode.SMOOTH_1MBPS
+        TrackSelectorHelper.syncModeForResolutionCap(ResolutionCap.AUTO) shouldBe StreamQualityMode.AUTO
+    }
+
+    @Test
+    fun `v5_5_2 chapter-marker ED start triggers Skip ED pill accurately`() {
+        val durationMs = 1_440_000L // 24m
+        val edStartMs = 1_300_000L // 21m40s (140s before end, earlier than default 90s window)
+
+        // Before chapter ED marker -> hidden
+        SmartSkipController.shouldShowSkipEdPill(1_295_000L, durationMs, true, edStartMs) shouldBe false
+        // At chapter ED marker -> shown even though >90s remain
+        SmartSkipController.shouldShowSkipEdPill(1_300_000L, durationMs, true, edStartMs) shouldBe true
+        // Final 5 seconds -> hidden (tail guard)
+        SmartSkipController.shouldShowSkipEdPill(1_436_000L, durationMs, true, edStartMs) shouldBe false
+        // No next episode -> hidden
+        SmartSkipController.shouldShowSkipEdPill(1_320_000L, durationMs, false, edStartMs) shouldBe false
+        // Fallback without chapter marker -> default 90s window
+        SmartSkipController.shouldShowSkipEdPill(1_300_000L, durationMs, true, null) shouldBe false
+        SmartSkipController.shouldShowSkipEdPill(1_360_000L, durationMs, true, null) shouldBe true
+    }
+
+    @Test
+    fun `v5_5_2 formatters remain strictly ASCII and dot-decimal under non-US locales`() {
+        val previous = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.GERMANY)
+            StreamDiagnosticsHelper.formatBitrate(4_500_000) shouldBe "4.50 Mbps"
+            StreamDiagnosticsHelper.formatFps(23.976f) shouldBe "23.9"
+            PlaybackLoopController.formatBadge(AbLoopState.Active(5_000L, 65_000L)) shouldBe "LOOP 0:05-1:05"
+            FrameCaptureHelper.buildCaptureFileName("Soul Land", "Ep 1", 65_000L) shouldBe
+                "XianStream_Soul_Land_Ep_1_1m05s.png"
+        } finally {
+            Locale.setDefault(previous)
+        }
     }
 }

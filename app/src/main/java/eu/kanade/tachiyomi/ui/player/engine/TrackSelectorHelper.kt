@@ -99,6 +99,20 @@ object TrackSelectorHelper {
         player.trackSelectionParameters = builder.build()
     }
 
+    /** Keeps ResolutionCap HUD state synchronized when the user cycles StreamQualityMode. */
+    fun syncResolutionCapForMode(mode: StreamQualityMode): ResolutionCap = when (mode) {
+        StreamQualityMode.CINEMA_HIFI -> ResolutionCap.FHD_1080P
+        StreamQualityMode.SMOOTH_1MBPS -> ResolutionCap.SD_480P
+        StreamQualityMode.AUTO -> ResolutionCap.AUTO
+    }
+
+    /** Keeps StreamQualityMode HUD state synchronized when the user picks a ResolutionCap. */
+    fun syncModeForResolutionCap(cap: ResolutionCap): StreamQualityMode = when (cap) {
+        ResolutionCap.FHD_1080P -> StreamQualityMode.CINEMA_HIFI
+        ResolutionCap.SD_480P, ResolutionCap.LITE_360P -> StreamQualityMode.SMOOTH_1MBPS
+        ResolutionCap.AUTO, ResolutionCap.HD_720P -> StreamQualityMode.AUTO
+    }
+
     /** Formats active Media3 [Format] into a crisp telemetry badge like "1080p · HEVC" or "720p · H.264". */
     fun formatVideoBadge(height: Int, sampleMimeType: String?, codecs: String?): String? {
         if (height <= 0) return null

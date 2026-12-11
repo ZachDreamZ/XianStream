@@ -5,7 +5,9 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -92,7 +94,19 @@ object VideoOptimizationEngine {
                 telemetryFlow = telemetryFlow,
             )
         } else {
-            androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(cacheManager.videoOkHttpClient)
+            DataSource.Factory {
+                val okFactory = OkHttpDataSource.Factory(cacheManager.videoOkHttpClient)
+                headersProvider()?.let { hdrs ->
+                    val map = LinkedHashMap<String, String>(hdrs.size)
+                    for (i in 0 until hdrs.size) {
+                        map[hdrs.name(i)] = hdrs.value(i)
+                    }
+                    if (map.isNotEmpty()) {
+                        okFactory.setDefaultRequestProperties(map)
+                    }
+                }
+                okFactory.createDataSource()
+            }
         }
 
         val defaultDataSourceFactory = DefaultDataSource.Factory(appContext, upstreamFactory)
