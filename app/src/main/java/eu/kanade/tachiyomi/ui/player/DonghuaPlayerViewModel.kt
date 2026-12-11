@@ -107,6 +107,7 @@ class DonghuaPlayerViewModel(
 
             val chapters = withContext(Dispatchers.IO) {
                 getChaptersByMangaId.await(donghua.id)
+                    .filter { it.mangaId == donghua.id }
                     .sortedWith(getChapterSort(donghua, sortDescending = false))
             }
             episodeList = chapters
@@ -135,11 +136,10 @@ class DonghuaPlayerViewModel(
         val current = _state.value.currentEpisode ?: return
         val donghua = _state.value.donghua ?: return
         val currentIndex = episodeList.indexOfFirst { it.id == current.id }
-        val nextIndex = currentIndex + offset
-        if (nextIndex in episodeList.indices) {
-            viewModelScope.launch {
-                loadEpisode(donghua, episodeList[nextIndex])
-            }
+        val nextEpisode = episodeList.getOrNull(currentIndex + offset) ?: return
+        if (nextEpisode.mangaId != donghua.id) return
+        viewModelScope.launch {
+            loadEpisode(donghua, nextEpisode)
         }
     }
 
