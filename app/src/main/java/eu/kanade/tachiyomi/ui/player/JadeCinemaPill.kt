@@ -55,6 +55,7 @@ private val DividerTint = Color(0x302DD4BF)
 @Composable
 fun JadeCinemaDock(
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
     content: @Composable RowScope.() -> Unit,
 ) {
     Surface(
