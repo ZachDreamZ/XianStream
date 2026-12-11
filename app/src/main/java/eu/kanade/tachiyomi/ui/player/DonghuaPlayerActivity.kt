@@ -1460,8 +1460,8 @@ class DonghuaPlayerActivity : BaseActivity() {
                     },
                     opRangeFraction = if (durationMs > 0L && learnedOpWindow != null) {
                         val s = (learnedOpWindow.startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                        val e = ((learnedOpWindow.startMs + learnedOpWindow.skipSeconds * 1000L).toFloat() /
-                            durationMs.toFloat()).coerceIn(s, 1f)
+                        val opEndMs = learnedOpWindow.startMs + learnedOpWindow.skipSeconds * 1000L
+                        val e = (opEndMs.toFloat() / durationMs.toFloat()).coerceIn(s, 1f)
                         s..e
                     } else {
                         null
