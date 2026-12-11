@@ -430,29 +430,17 @@ androidComponents {
         .map { it.equals("true", ignoreCase = true) }
         .orElse(false)
         .get()
-    val enableAndroidTests = providers.gradleProperty("enableAndroidTests")
-        .map { it.equals("true", ignoreCase = true) }
-        .orElse(false)
-        .get()
 
     beforeVariants { variantBuilder ->
         val bt = variantBuilder.buildType
         if (!enableAllVariants) {
-            if (targetAbiProp != null && bt != "release") {
-                variantBuilder.enable = false
-            } else if (bt == "benchmark") {
+            if (targetAbiProp != null && bt == "debug") {
                 variantBuilder.enable = false
             } else if (bt == "foss" && distProp != "foss") {
                 variantBuilder.enable = false
             } else if (bt == "nightly" && distProp != "nightly") {
                 variantBuilder.enable = false
             }
-        }
-        if (!enableAndroidTests) {
-            variantBuilder.enableAndroidTest = false
-        }
-        if (bt == "release") {
-            variantBuilder.enableUnitTest = false
         }
     }
 
