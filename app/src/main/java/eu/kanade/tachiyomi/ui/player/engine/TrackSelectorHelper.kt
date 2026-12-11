@@ -51,9 +51,23 @@ enum class ResolutionCap(
     LITE_360P("360p Ultra-Lite", "360p", 640, 360, 650_000),
 }
 
+enum class SubtitleEdgeStyle(val label: String, val badge: String) {
+    OUTLINE("Box Outline", "Outline"),
+    DROP_SHADOW("Cinema Shadow", "Shadow"),
+    CLEAN("Clean Float", "Clean"),
+    ;
+
+    fun next(): SubtitleEdgeStyle = entries[(ordinal + 1) % entries.size]
+
+    companion object {
+        fun fromOrdinalSafe(ordinal: Int): SubtitleEdgeStyle =
+            entries.getOrElse(ordinal) { OUTLINE }
+    }
+}
+
 /**
  * Helper for live StreamQualityMode / ResolutionCap profiles, codec telemetry formatting,
- * and XianStream Jade & Gold caption styling.
+ * Night Dimmer levels, and XianStream Subtitle Studio caption styling.
  */
 @OptIn(UnstableApi::class)
 object TrackSelectorHelper {
@@ -111,6 +125,22 @@ object TrackSelectorHelper {
         ResolutionCap.FHD_1080P -> StreamQualityMode.CINEMA_HIFI
         ResolutionCap.SD_480P, ResolutionCap.LITE_360P -> StreamQualityMode.SMOOTH_1MBPS
         ResolutionCap.AUTO, ResolutionCap.HD_720P -> StreamQualityMode.AUTO
+    }
+
+    /** Cycles the Night Dimmer scrim percent (0% -> 25% -> 45% -> 65% -> 0%). */
+    fun nextNightDimmerPercent(current: Int): Int = when {
+        current < 25 -> 25
+        current < 45 -> 45
+        current < 65 -> 65
+        else -> 0
+    }
+
+    /** Cycles subtitle bottom padding percent (8% -> 14% -> 20% -> 5% -> 8%). */
+    fun nextSubtitlePaddingPercent(current: Int): Int = when {
+        current < 8 -> 8
+        current < 14 -> 14
+        current < 20 -> 20
+        else -> 5
     }
 
     /** Formats active Media3 [Format] into a crisp telemetry badge like "1080p · HEVC" or "720p · H.264". */
@@ -192,16 +222,29 @@ object TrackSelectorHelper {
     }
 
     /**
-     * Builds a high-readability CaptionStyleCompat with thick dark drop-outline so
-     * subtitles remain crisp over bright Donghua cultivation & battle VFX.
+     * Builds a high-readability CaptionStyleCompat with configurable edge & box style
+     * so subtitles remain crisp over bright Donghua cultivation & battle VFX.
      */
-    fun buildCaptionStyle(goldAccent: Boolean): CaptionStyleCompat {
+    fun buildCaptionStyle(
+        goldAccent: Boolean,
+        edgeStyle: SubtitleEdgeStyle = SubtitleEdgeStyle.OUTLINE,
+    ): CaptionStyleCompat {
         val fgColor = if (goldAccent) Color.rgb(232, 192, 106) else Color.WHITE
+        val bgColor = when (edgeStyle) {
+            SubtitleEdgeStyle.OUTLINE -> Color.argb(115, 13, 18, 20)
+            SubtitleEdgeStyle.DROP_SHADOW -> Color.TRANSPARENT
+            SubtitleEdgeStyle.CLEAN -> Color.TRANSPARENT
+        }
+        val edgeType = when (edgeStyle) {
+            SubtitleEdgeStyle.OUTLINE -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
+            SubtitleEdgeStyle.DROP_SHADOW -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+            SubtitleEdgeStyle.CLEAN -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
+        }
         return CaptionStyleCompat(
             /* foregroundColor = */ fgColor,
-            /* backgroundColor = */ Color.argb(115, 13, 18, 20),
+            /* backgroundColor = */ bgColor,
             /* windowColor = */ Color.TRANSPARENT,
-            /* edgeType = */ CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+            /* edgeType = */ edgeType,
             /* edgeColor = */ Color.rgb(9, 14, 16),
             /* typeface = */ Typeface.SANS_SERIF,
         )

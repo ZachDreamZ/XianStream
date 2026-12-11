@@ -36,11 +36,13 @@ data object SettingsReaderScreen : SearchableSettings {
         val scope = rememberCoroutineScope()
         val videoPrefs = remember { context.appGraph.videoOptimizationPreferences }
         val cacheManager = remember { context.appGraph.videoCacheManager }
+        val offlineDownloader = remember { context.appGraph.idmOfflineVideoDownloader }
         val autoTuner = remember { context.appGraph.autoVideoTuner }
         val lanDiscovery = remember { context.appGraph.lanDonghuaServerDiscovery }
         val selfHostedSource = remember { context.appGraph.selfHostedDonghuaSource }
 
         var cacheBytes by remember { mutableLongStateOf(cacheManager.getCacheSizeBytes()) }
+        var offlineBytes by remember { mutableLongStateOf(offlineDownloader.getTotalOfflineStorageBytes()) }
         var tuneStatus by remember {
             mutableStateOf("Tap to auto-configure IDM, cache, and buffer for your device & network")
         }
@@ -81,6 +83,14 @@ data object SettingsReaderScreen : SearchableSettings {
             ),
             getIdmEngineGroup(videoPrefs),
             getQualityAndBufferGroup(videoPrefs),
+            getOfflineBingeGroup(
+                videoPrefs = videoPrefs,
+                offlineBytes = offlineBytes,
+                onClearOffline = {
+                    offlineDownloader.clearAllDownloads()
+                    offlineBytes = offlineDownloader.getTotalOfflineStorageBytes()
+                },
+            ),
             getCacheAndHardwareGroup(
                 videoPrefs = videoPrefs,
                 cacheBytes = cacheBytes,
@@ -222,6 +232,46 @@ data object SettingsReaderScreen : SearchableSettings {
                     title = "Reset learned intro timestamps",
                     subtitle = "Clears per-series Skip OP memory for all donghua",
                     onClick = { SmartSkipController.clearAllLearnedOps(context) },
+                ),
+            ),
+        )
+    }
+
+    @Composable
+    private fun getOfflineBingeGroup(
+        videoPrefs: VideoOptimizationPreferences,
+        offlineBytes: Long,
+        onClearOffline: () -> Unit,
+    ): Preference.PreferenceGroup {
+        val formattedOffline = String.format(Locale.US, "%.1f MB saved offline", offlineBytes / (1024.0 * 1024.0))
+        return Preference.PreferenceGroup(
+            title = "Offline Binge Queue",
+            preferenceItems = listOf(
+                Preference.PreferenceItem.ListPreference(
+                    preference = videoPrefs.autoDownloadNextCount,
+                    entries = mapOf(
+                        0 to "Off",
+                        1 to "Next 1 episode",
+                        2 to "Next 2 episodes",
+                        3 to "Next 3 episodes",
+                        5 to "Next 5 episodes",
+                    ),
+                    title = "Auto-download next episodes",
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = videoPrefs.autoDownloadWifiOnly,
+                    title = "Wi-Fi only auto-download",
+                    subtitle = "Queues next episodes automatically only on unmetered Wi-Fi",
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = videoPrefs.autoDeleteWatchedOffline,
+                    title = "Auto-delete watched offline episodes",
+                    subtitle = "Removes local episode files automatically once 85% watched",
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = "Clear all offline episodes",
+                    subtitle = formattedOffline,
+                    onClick = onClearOffline,
                 ),
             ),
         )

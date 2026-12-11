@@ -9,7 +9,7 @@ import tachiyomi.core.common.preference.PreferenceStore
 /**
  * Video optimization & IDM v3 multi-connection streaming preferences for XianStream.
  * Replaces legacy manga image-optimization settings with zero-buffer video tuning,
- * Donghua OP/ED smart-skip, subtitle styling, and offline storage management.
+ * Donghua OP/ED smart-skip, subtitle studio styling, and offline binge management.
  */
 @Inject
 @SingleIn(AppScope::class)
@@ -72,6 +72,18 @@ class VideoOptimizationPreferences(
     val subtitleGoldAccent: Preference<Boolean> =
         preferenceStore.getBoolean("video_subtitle_gold_accent", false)
 
+    /** Subtitle edge/background style ordinal (0 = Outline, 1 = Drop Shadow, 2 = Clean No-Box) */
+    val subtitleEdgeStyle: Preference<Int> =
+        preferenceStore.getInt("video_subtitle_edge_style", SubtitleEdgeStyle.OUTLINE.ordinal)
+
+    /** Subtitle bottom vertical margin percentage (5% – 25%, default 8%) */
+    val subtitleBottomPaddingPercent: Preference<Int> =
+        preferenceStore.getInt("video_subtitle_bottom_padding_pct", 8)
+
+    /** Extra night dimmer scrim percentage (0, 25, 45, 65) below hardware brightness floor */
+    val nightDimmerPercent: Preference<Int> =
+        preferenceStore.getInt("video_night_dimmer_percent", 0)
+
     /** Automatically start the next episode after a 5-second Up Next countdown */
     val autoPlayNextEpisode: Preference<Boolean> =
         preferenceStore.getBoolean("video_auto_play_next_episode", true)
@@ -87,4 +99,16 @@ class VideoOptimizationPreferences(
     /** Cinema Audio DSP preset ordinal (0 = Flat, 1 = Voice, 2 = Night, 3 = Cinema OST) */
     val cinemaAudioPreset: Preference<Int> =
         preferenceStore.getInt("video_cinema_audio_preset", CinemaAudioPreset.STANDARD.ordinal)
+
+    /** Auto-download next N unwatched episodes when current episode finishes (0 = Off) */
+    val autoDownloadNextCount: Preference<Int> =
+        preferenceStore.getInt("video_auto_download_next_count", 0)
+
+    /** Restrict auto-download binge queue to unmetered Wi-Fi connections */
+    val autoDownloadWifiOnly: Preference<Boolean> =
+        preferenceStore.getBoolean("video_auto_download_wifi_only", true)
+
+    /** Automatically delete locally downloaded episode files after reaching 85% watched */
+    val autoDeleteWatchedOffline: Preference<Boolean> =
+        preferenceStore.getBoolean("video_auto_delete_watched_offline", false)
 }
