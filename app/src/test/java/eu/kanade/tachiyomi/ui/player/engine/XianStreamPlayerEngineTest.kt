@@ -215,4 +215,72 @@ class XianStreamPlayerEngineTest {
         )
         empty.opWindow shouldBe null
     }
+
+    @Test
+    fun `CinemaAudioEngine maps DSP curves and safe loudness gain across hardware bands`() {
+        CinemaAudioPreset.fromOrdinalSafe(99) shouldBe CinemaAudioPreset.STANDARD
+        CinemaAudioPreset.STANDARD.next() shouldBe CinemaAudioPreset.VOICE
+        CinemaAudioPreset.EPIC_OST.next() shouldBe CinemaAudioPreset.STANDARD
+
+        // Loudness gain stacks preset + extra boost and clamps safely at +1100 mB
+        CinemaAudioEngine.computeLoudnessGainMb(CinemaAudioPreset.STANDARD, false) shouldBe 0
+        CinemaAudioEngine.computeLoudnessGainMb(CinemaAudioPreset.NIGHT, false) shouldBe 650
+        CinemaAudioEngine.computeLoudnessGainMb(CinemaAudioPreset.NIGHT, true) shouldBe 1100
+
+        // Voice preset boosts 1-4kHz dialogue and trims sub-bass
+        CinemaAudioEngine.computeBandLevelMb(60, CinemaAudioPreset.VOICE) shouldBe -250
+        CinemaAudioEngine.computeBandLevelMb(2000, CinemaAudioPreset.VOICE) shouldBe 350
+
+        // Night mode attenuates low rumble and harsh treble while lifting vocals
+        CinemaAudioEngine.computeBandLevelMb(80, CinemaAudioPreset.NIGHT) shouldBe -400
+        CinemaAudioEngine.computeBandLevelMb(1500, CinemaAudioPreset.NIGHT) shouldBe 300
+        CinemaAudioEngine.computeBandLevelMb(10000, CinemaAudioPreset.NIGHT) shouldBe -150
+
+        // Epic OST lifts sub-bass and orchestral air
+        CinemaAudioEngine.computeBandLevelMb(60, CinemaAudioPreset.EPIC_OST) shouldBe 350
+        CinemaAudioEngine.computeBandLevelMb(8000, CinemaAudioPreset.EPIC_OST) shouldBe 300
+    }
+
+    @Test
+    fun `PlaybackLoopController handles A-B scene loops, auto-swap, and frame-accurate stepping`() {
+        val s1 = PlaybackLoopController.togglePoint(AbLoopState.Inactive, 45_000L, 1_200_000L)
+        s1 shouldBe AbLoopState.MarkingA(45_000L)
+
+        // Marking B earlier than A auto-swaps cleanly
+        val s2 = PlaybackLoopController.togglePoint(s1, 30_000L, 1_200_000L)
+        s2 shouldBe AbLoopState.Active(startMs = 30_000L, endMs = 45_000L)
+        PlaybackLoopController.resolveLoopSeekTargetMs(s2, 44_900L) shouldBe null
+        PlaybackLoopController.resolveLoopSeekTargetMs(s2, 45_000L) shouldBe 30_000L
+        PlaybackLoopController.formatBadge(s2) shouldBe "LOOP 0:30-0:45"
+
+        // Third tap clears loop
+        PlaybackLoopController.togglePoint(s2, 35_000L, 1_200_000L) shouldBe AbLoopState.Inactive
+
+        // Frame stepping computes exact 24fps (42ms) and 60fps (17ms) deltas and clamps bounds
+        PlaybackLoopController.computeFrameStepMs(24f) shouldBe 42L
+        PlaybackLoopController.computeFrameStepMs(60f) shouldBe 17L
+        PlaybackLoopController.computeFrameStepMs(0f) shouldBe PlaybackLoopController.DEFAULT_FRAME_STEP_MS
+        PlaybackLoopController.stepPositionMs(10_000L, 60_000L, 25f, true) shouldBe 10_040L
+        PlaybackLoopController.stepPositionMs(10L, 60_000L, 25f, false) shouldBe 0L
+    }
+
+    @Test
+    fun `FrameCaptureHelper sanitizes filenames and StreamDiagnosticsHelper formats telemetry`() {
+        FrameCaptureHelper.buildCaptureFileName(
+            seriesTitle = "Renegade Immortal (仙逆)!",
+            episodeName = "Ep. 42: Nascent Soul",
+            positionMs = 754_000L,
+        ) shouldBe "XianStream_Renegade_Immortal_Ep_42_Nascent_Soul_12m34s.png"
+
+        FrameCaptureHelper.buildCaptureFileName(null, "", -100L) shouldBe "XianStream_Donghua_Ep_0m00s.png"
+
+        StreamDiagnosticsHelper.formatCodecName("video/hevc", "hvc1.1.6.L120") shouldBe "HEVC / H.265"
+        StreamDiagnosticsHelper.formatCodecName("audio/mp4a-latm", "mp4a.40.2") shouldBe "AAC"
+        StreamDiagnosticsHelper.formatBitrate(4_500_000) shouldBe "4.50 Mbps"
+        StreamDiagnosticsHelper.formatBitrate(320_000) shouldBe "320 kbps"
+        StreamDiagnosticsHelper.formatBitrate(-1) shouldBe "VBR / Auto"
+        StreamDiagnosticsHelper.formatChannelLayout(6) shouldBe "Surround (5.1)"
+        StreamDiagnosticsHelper.formatFps(23.976f) shouldBe "23.9"
+        StreamDiagnosticsHelper.formatFps(60.0f) shouldBe "60"
+    }
 }

@@ -83,4 +83,8 @@ class VideoOptimizationPreferences(
     /** Persisted playback speed across episodes (0.5x – 2.0x) */
     val defaultPlaybackSpeed: Preference<Float> =
         preferenceStore.getFloat("video_default_playback_speed", 1.0f)
+
+    /** Cinema Audio DSP preset ordinal (0 = Flat, 1 = Voice, 2 = Night, 3 = Cinema OST) */
+    val cinemaAudioPreset: Preference<Int> =
+        preferenceStore.getInt("video_cinema_audio_preset", CinemaAudioPreset.STANDARD.ordinal)
 }

@@ -58,7 +58,7 @@ fun JadeCinemaDock(
     content: @Composable RowScope.() -> Unit,
 ) {
     Surface(
-        modifier = modifier,
+        modifier = if (onClick != null) modifier.clickable(onClick = onClick) else modifier,
         shape = CircleShape,
         color = ObsidianGlass,
         border = BorderStroke(1.dp, DockBorder),
@@ -152,6 +152,7 @@ fun JadeLiveTelemetryPill(
     text: String,
     isActive: Boolean,
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
 ) {
     val dotAlpha = if (isActive) {
         val pulseTransition = rememberInfiniteTransition(label = "jade_pulse")

@@ -1,12 +1,13 @@
 package eu.kanade.tachiyomi.ui.player
 
 import android.app.PictureInPictureParams
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.media.AudioManager
-import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
@@ -83,6 +84,7 @@ import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Metadata
@@ -92,23 +94,30 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import eu.kanade.presentation.theme.TachiyomiTheme
 import eu.kanade.tachiyomi.source.model.Video
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
+import eu.kanade.tachiyomi.ui.player.engine.AbLoopState
 import eu.kanade.tachiyomi.ui.player.engine.ChapterMarkerSkipParser
+import eu.kanade.tachiyomi.ui.player.engine.CinemaAudioEngine
+import eu.kanade.tachiyomi.ui.player.engine.CinemaAudioPreset
 import eu.kanade.tachiyomi.ui.player.engine.DonghuaFidelityEnhancer
 import eu.kanade.tachiyomi.ui.player.engine.FidelityPreset
+import eu.kanade.tachiyomi.ui.player.engine.FrameCaptureHelper
 import eu.kanade.tachiyomi.ui.player.engine.HlsSegmentPrefetcher
 import eu.kanade.tachiyomi.ui.player.engine.IdmStreamTelemetry
 import eu.kanade.tachiyomi.ui.player.engine.LearnedOpWindow
 import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadStatus
 import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadTask
+import eu.kanade.tachiyomi.ui.player.engine.PlaybackLoopController
 import eu.kanade.tachiyomi.ui.player.engine.ResolutionCap
 import eu.kanade.tachiyomi.ui.player.engine.SleepTimerPreset
 import eu.kanade.tachiyomi.ui.player.engine.SmartSkipController
+import eu.kanade.tachiyomi.ui.player.engine.StreamDiagnosticsHelper
 import eu.kanade.tachiyomi.ui.player.engine.StreamQualityMode
 import eu.kanade.tachiyomi.ui.player.engine.TrackSelectorHelper
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationEngine
@@ -117,6 +126,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import mihon.app.di.appGraph
 import okhttp3.Headers
 import tachiyomi.domain.chapter.model.Chapter
+import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -126,8 +136,7 @@ class DonghuaPlayerActivity : BaseActivity() {
     private val viewModel by viewModels<DonghuaPlayerViewModel> { appGraph.viewModelFactory }
     private var exoPlayer: ExoPlayer? = null
     private var hlsPrefetcher: HlsSegmentPrefetcher? = null
-    private var loudnessEnhancer: LoudnessEnhancer? = null
-    private var loudnessSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+    private val cinemaAudioEngine = CinemaAudioEngine()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -190,9 +199,7 @@ class DonghuaPlayerActivity : BaseActivity() {
     override fun onDestroy() {
         restoreOrientationAndSystemBars(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
         persistCurrentProgress()
-        runCatching { loudnessEnhancer?.release() }
-        loudnessEnhancer = null
-        loudnessSessionId = C.AUDIO_SESSION_ID_UNSET
+        cinemaAudioEngine.release()
         hlsPrefetcher?.release()
         hlsPrefetcher = null
         exoPlayer?.release()
@@ -240,17 +247,12 @@ class DonghuaPlayerActivity : BaseActivity() {
         }
     }
 
-    private fun adjustAudioBoost(audioSessionId: Int, enabled: Boolean) {
-        if (audioSessionId <= 0 || audioSessionId == C.AUDIO_SESSION_ID_UNSET) return
-        runCatching {
-            if (loudnessEnhancer == null || loudnessSessionId != audioSessionId) {
-                runCatching { loudnessEnhancer?.release() }
-                loudnessEnhancer = LoudnessEnhancer(audioSessionId)
-                loudnessSessionId = audioSessionId
-            }
-            loudnessEnhancer?.setTargetGain(if (enabled) 900 else 0) // +9 dB (~200% perceived loudness)
-            loudnessEnhancer?.enabled = enabled
-        }
+    private fun applyAudioDsp(
+        audioSessionId: Int,
+        preset: CinemaAudioPreset,
+        extraBoostEnabled: Boolean,
+    ) {
+        cinemaAudioEngine.apply(audioSessionId, preset, extraBoostEnabled)
     }
 
     @OptIn(UnstableApi::class)
@@ -342,6 +344,15 @@ class DonghuaPlayerActivity : BaseActivity() {
         var fidelityPreset by remember {
             mutableStateOf(FidelityPreset.fromOrdinalSafe(videoPrefs.videoFidelityPreset.get()))
         }
+        var audioPreset by remember {
+            mutableStateOf(CinemaAudioPreset.fromOrdinalSafe(videoPrefs.cinemaAudioPreset.get()))
+        }
+        val latestAudioPreset by rememberUpdatedState(audioPreset)
+        var abLoopState by remember(state.activeVideo) { mutableStateOf<AbLoopState>(AbLoopState.Inactive) }
+        val latestAbLoopState by rememberUpdatedState(abLoopState)
+        var showDiagnosticsSheet by remember { mutableStateOf(false) }
+        var droppedFrames by remember(state.activeVideo) { mutableIntStateOf(0) }
+        val playerViewRef = remember { AtomicReference<WeakReference<PlayerView>?>(null) }
         var detectedChapterOp by remember(state.activeVideo) { mutableStateOf<LearnedOpWindow?>(null) }
         val learnedOpWindow = remember(state.donghua?.id, opSkippedForEpisode, detectedChapterOp) {
             SmartSkipController.getLearnedSeriesOp(this@DonghuaPlayerActivity, state.donghua?.id)
@@ -388,7 +399,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                     if (playbackState == Player.STATE_READY) {
                         durationMs = player.duration.coerceAtLeast(0L)
                         videoFormatBadge = TrackSelectorHelper.formatVideoBadge(player.videoFormat)
-                        adjustAudioBoost(player.audioSessionId, latestAudioBoost)
+                        applyAudioDsp(player.audioSessionId, latestAudioPreset, latestAudioBoost)
                     } else if (playbackState == Player.STATE_ENDED) {
                         onPersistProgress(player.duration.coerceAtLeast(0L), player.duration.coerceAtLeast(0L))
                         if (latestSleepPreset == SleepTimerPreset.END_OF_EPISODE) {
@@ -402,12 +413,21 @@ class DonghuaPlayerActivity : BaseActivity() {
                     }
                 }
             }
+            val analyticsListener = object : AnalyticsListener {
+                override fun onDroppedVideoFrames(
+                    eventTime: AnalyticsListener.EventTime,
+                    droppedCount: Int,
+                    elapsedMs: Long,
+                ) {
+                    droppedFrames += droppedCount
+                }
+            }
             player.addListener(listener)
+            player.addAnalyticsListener(analyticsListener)
             onDispose {
                 player.removeListener(listener)
-                runCatching { loudnessEnhancer?.release() }
-                loudnessEnhancer = null
-                loudnessSessionId = C.AUDIO_SESSION_ID_UNSET
+                player.removeAnalyticsListener(analyticsListener)
+                cinemaAudioEngine.release()
                 hlsPrefetcher?.release()
                 hlsPrefetcher = null
                 if (exoPlayer === player) {
@@ -544,29 +564,48 @@ class DonghuaPlayerActivity : BaseActivity() {
                 .build()
         }
 
-        // Toggle 200% Audio Boost
-        LaunchedEffect(audioBoostEnabled) {
-            adjustAudioBoost(player.audioSessionId, audioBoostEnabled)
+        // Apply Cinema Audio DSP preset & 200% Loudness Boost
+        LaunchedEffect(audioPreset, audioBoostEnabled) {
+            applyAudioDsp(player.audioSessionId, audioPreset, audioBoostEnabled)
         }
 
-        // Poll position, buffer ahead, and trigger 75% next-episode pre-buffering
+        // Poll position, enforce A-B loop, buffer ahead, and trigger 65% next-episode pre-buffering
         LaunchedEffect(player, isPlaying) {
             while (true) {
                 if (!isScrubbing) {
                     currentPositionMs = player.currentPosition.coerceAtLeast(0L)
                     bufferedPositionMs = player.bufferedPosition.coerceAtLeast(currentPositionMs)
                     durationMs = player.duration.coerceAtLeast(0L)
+                    val loopTarget = PlaybackLoopController.resolveLoopSeekTargetMs(
+                        latestAbLoopState,
+                        currentPositionMs,
+                    )
+                    if (loopTarget != null) {
+                        player.seekTo(loopTarget)
+                        currentPositionMs = loopTarget
+                    }
                     if (durationMs > 0L && currentPositionMs >= (durationMs * 0.65).toLong()) {
                         onTriggerNextPrebuffer()
                     }
                 }
-                delay(500L)
+                delay(if (latestAbLoopState is AbLoopState.Active) 150L else 500L)
             }
         }
 
         // Auto-hide controls while playing
-        LaunchedEffect(controlsVisible, isPlaying, showEpisodeDrawer, showCinemaSettings, showQualitySheet) {
-            if (controlsVisible && isPlaying && !showEpisodeDrawer && !showCinemaSettings && !showQualitySheet) {
+        LaunchedEffect(
+            controlsVisible,
+            isPlaying,
+            showEpisodeDrawer,
+            showCinemaSettings,
+            showQualitySheet,
+            showDiagnosticsSheet,
+        ) {
+            val anySheetOpen = showEpisodeDrawer ||
+                showCinemaSettings ||
+                showQualitySheet ||
+                showDiagnosticsSheet
+            if (controlsVisible && isPlaying && !anySheetOpen) {
                 delay(3500L)
                 controlsVisible = false
             }
@@ -669,7 +708,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                             )
-                        }
+                        }.also { playerViewRef.set(WeakReference(it)) }
                     },
                     update = { view ->
                         if (view.player !== player) {
@@ -689,6 +728,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                         }
                     },
                     onRelease = { view ->
+                        playerViewRef.set(null)
                         view.player = null
                     },
                 )
@@ -1096,6 +1136,200 @@ class DonghuaPlayerActivity : BaseActivity() {
                                 }
                             }
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            CinemaAudioPreset.entries.forEach { preset ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (audioPreset == preset) Color(0xDD0F6B50) else Color(0xFF141C1F),
+                                    modifier = Modifier.clickable {
+                                        audioPreset = preset
+                                        videoPrefs.cinemaAudioPreset.set(preset.ordinal)
+                                        gestureBanner = "🎧 Audio DSP: ${preset.label}"
+                                    },
+                                ) {
+                                    Text(
+                                        text = "🎧 ${preset.badge}",
+                                        color = if (audioPreset == preset) Color(0xFFE8C06A) else Color.White,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (abLoopState !is AbLoopState.Inactive) {
+                                    Color(0xDD0F6B50)
+                                } else {
+                                    Color(0xFF141C1F)
+                                },
+                                modifier = Modifier.clickable {
+                                    val next = PlaybackLoopController.togglePoint(
+                                        abLoopState,
+                                        player.currentPosition,
+                                        durationMs,
+                                    )
+                                    abLoopState = next
+                                    gestureBanner = PlaybackLoopController.formatBadge(next)
+                                },
+                            ) {
+                                Text(
+                                    text = "🔁 ${PlaybackLoopController.formatBadge(abLoopState)}",
+                                    color = if (abLoopState !is AbLoopState.Inactive) {
+                                        Color(0xFFE8C06A)
+                                    } else {
+                                        Color(0xFF5EEAD4)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFF141C1F),
+                                modifier = Modifier.clickable {
+                                    showCinemaSettings = false
+                                    FrameCaptureHelper.captureFrame(
+                                        context = this@DonghuaPlayerActivity,
+                                        playerView = playerViewRef.get()?.get(),
+                                        seriesTitle = state.donghua?.title,
+                                        episodeName = state.currentEpisode?.name,
+                                        positionMs = player.currentPosition,
+                                        scope = lifecycleScope,
+                                    ) { _, msg ->
+                                        gestureBanner = "📸 $msg"
+                                    }
+                                },
+                            ) {
+                                Text(
+                                    text = "📸 Frame",
+                                    color = Color(0xFF5EEAD4),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (showDiagnosticsSheet) Color(0xDD0F6B50) else Color(0xFF141C1F),
+                                modifier = Modifier.clickable {
+                                    showCinemaSettings = false
+                                    showDiagnosticsSheet = !showDiagnosticsSheet
+                                },
+                            ) {
+                                Text(
+                                    text = "📊 Stats",
+                                    color = Color(0xFFE8C06A),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Floating A-B Loop Indicator Pill (quick tap to mark B or clear loop)
+            AnimatedVisibility(
+                visible = abLoopState !is AbLoopState.Inactive && !isLocked,
+                enter = fadeIn() + scaleIn(initialScale = 0.92f),
+                exit = fadeOut() + scaleOut(targetScale = 0.92f),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 24.dp, bottom = 112.dp),
+            ) {
+                JadeActionPill(
+                    label = "🔁 ${PlaybackLoopController.formatBadge(abLoopState)}",
+                    goldRim = abLoopState is AbLoopState.Active,
+                    onClick = {
+                        val next = PlaybackLoopController.togglePoint(
+                            abLoopState,
+                            player.currentPosition,
+                            durationMs,
+                        )
+                        abLoopState = next
+                        gestureBanner = PlaybackLoopController.formatBadge(next)
+                    },
+                )
+            }
+
+            // Frosted Obsidian Stream Diagnostics Pro Sheet ("Stats for Nerds")
+            AnimatedVisibility(
+                visible = showDiagnosticsSheet && !isLocked,
+                enter = fadeIn() + scaleIn(initialScale = 0.94f),
+                exit = fadeOut() + scaleOut(targetScale = 0.94f),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(start = 20.dp, top = 88.dp),
+            ) {
+                val diag = StreamDiagnosticsHelper.inspect(
+                    player = player,
+                    telemetry = telemetry,
+                    bufferedAheadSec = bufferedAheadSeconds,
+                    droppedFrames = droppedFrames,
+                    isPlayingOffline = state.isPlayingOffline,
+                    fidelityPreset = fidelityPreset,
+                    audioPreset = audioPreset,
+                )
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xF209100F),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = "Cinema Telemetry Pro",
+                                color = Color(0xFF5EEAD4),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "Copy",
+                                color = Color(0xFFE8C06A),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable {
+                                    val report = StreamDiagnosticsHelper.formatClipboardReport(diag)
+                                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("XianStream Telemetry", report))
+                                    gestureBanner = "📋 Telemetry copied"
+                                },
+                            )
+                            Text(
+                                text = "✕",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.clickable { showDiagnosticsSheet = false },
+                            )
+                        }
+                        Text(
+                            text = "Video: ${diag.videoSpec} · ${diag.videoCodec} · ${diag.videoBitrate}",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        Text(
+                            text = "Audio: ${diag.audioSpec} · ${diag.audioCodec} · DSP ${diag.audioPresetLabel}",
+                            color = Color(0xFFB5CEC9),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        Text(
+                            text = "Net: ${diag.transportSpec} · +${diag.bufferAheadSec}s",
+                            color = Color(0xFF5EEAD4),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        Text(
+                            text = "GPU: ${diag.fidelityLabel} · Dropped: ${diag.droppedFrames} · " +
+                                "Stalls Killed: ${diag.hedgedSaves}",
+                            color = Color(0xFFE8C06A),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
                     }
                 }
             }
@@ -1337,6 +1571,25 @@ class DonghuaPlayerActivity : BaseActivity() {
                     onSeekForward = {
                         player.seekTo((player.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L)))
                     },
+                    onStepFrame = { forward ->
+                        val fps = player.videoFormat?.frameRate ?: 0f
+                        val target = PlaybackLoopController.stepPositionMs(
+                            currentPosMs = player.currentPosition,
+                            durationMs = durationMs,
+                            frameRateHz = fps,
+                            forward = forward,
+                        )
+                        player.seekTo(target)
+                        currentPositionMs = target
+                        gestureBanner = if (forward) "+1 Frame" else "-1 Frame"
+                    },
+                    onTelemetryClick = {
+                        showDiagnosticsSheet = !showDiagnosticsSheet
+                        if (showDiagnosticsSheet) {
+                            showCinemaSettings = false
+                            showQualitySheet = false
+                        }
+                    },
                     onSkipIntro = {
                         opSkippedForEpisode = true
                         val startPos = player.currentPosition
@@ -1487,6 +1740,8 @@ class DonghuaPlayerActivity : BaseActivity() {
         onTogglePlayPause: () -> Unit,
         onSeekBackward: () -> Unit,
         onSeekForward: () -> Unit,
+        onStepFrame: (Boolean) -> Unit,
+        onTelemetryClick: () -> Unit,
         onSkipIntro: () -> Unit,
         onScrub: (Float) -> Unit,
         onScrubFinished: () -> Unit,
@@ -1654,14 +1909,15 @@ class DonghuaPlayerActivity : BaseActivity() {
                         text = pillText,
                         isActive = isPlayingOffline || telemetry.isIdmActive,
                         modifier = Modifier.padding(start = 12.dp, top = 2.dp),
+                        onClick = onTelemetryClick,
                     )
                 }
             }
 
-            // Center playback controls
+            // Center playback controls (with -1f / +1f frame-step pills when paused)
             Row(
                 modifier = Modifier.align(Alignment.Center),
-                horizontalArrangement = Arrangement.spacedBy(28.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Surface(
@@ -1677,6 +1933,22 @@ class DonghuaPlayerActivity : BaseActivity() {
                     )
                 }
 
+                if (!isPlaying) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xAA09100F),
+                        modifier = Modifier.clickable { onStepFrame(false) },
+                    ) {
+                        Text(
+                            text = "-1f",
+                            color = Color(0xFF5EEAD4),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primary,
@@ -1690,6 +1962,22 @@ class DonghuaPlayerActivity : BaseActivity() {
                             color = MaterialTheme.colorScheme.onPrimary,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+
+                if (!isPlaying) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xAA09100F),
+                        modifier = Modifier.clickable { onStepFrame(true) },
+                    ) {
+                        Text(
+                            text = "+1f",
+                            color = Color(0xFF5EEAD4),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         )
                     }
                 }
