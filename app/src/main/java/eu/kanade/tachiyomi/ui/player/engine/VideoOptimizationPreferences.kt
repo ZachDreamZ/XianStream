@@ -96,6 +96,10 @@ class VideoOptimizationPreferences(
     val audioSyncOffsetMs: Preference<Int> =
         preferenceStore.getInt("video_audio_sync_offset_ms", 0)
 
+    /** Real-time GPU Cinema Color Grading preset ordinal (0 = Standard, 1 = Xianxia Vivid, 2 = OLED Deep, 3 = Shadow Lift) */
+    val cinemaColorPreset: Preference<Int> =
+        preferenceStore.getInt("video_cinema_color_preset", CinemaColorPreset.STANDARD.ordinal)
+
     /** Automatically start the next episode after a 5-second Up Next countdown */
     val autoPlayNextEpisode: Preference<Boolean> =
         preferenceStore.getBoolean("video_auto_play_next_episode", true)

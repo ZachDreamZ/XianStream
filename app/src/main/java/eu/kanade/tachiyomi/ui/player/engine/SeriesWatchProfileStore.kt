@@ -11,11 +11,22 @@ data class SeriesWatchProfile(
     val subtitleOffsetMs: Int? = null,
     val preferredAudioLabel: String? = null,
     val preferredSubtitleLabel: String? = null,
-)
+    val customOpStartMs: Long? = null,
+    val customOpEndMs: Long? = null,
+    val customEdStartMs: Long? = null,
+) {
+    fun toLearnedOpWindow(): LearnedOpWindow? {
+        val start = customOpStartMs ?: return null
+        val end = customOpEndMs ?: return null
+        val spanSec = ((end - start) / 1000L).toInt()
+        if (start < 0L || spanSec !in 15..180) return null
+        return LearnedOpWindow(startMs = start, skipSeconds = spanSec)
+    }
+}
 
 /**
  * Per-series watch profile persistence so each donghua remembers its own speed,
- * skip-OP length, quality preference, audio/subtitle track, and subtitle sync offset.
+ * skip-OP length, custom OP/ED markers, quality preference, audio/subtitle track, and subtitle sync offset.
  */
 object SeriesWatchProfileStore {
 
@@ -52,7 +63,10 @@ object SeriesWatchProfileStore {
         val subOff = profile.subtitleOffsetMs?.toString().orEmpty()
         val aud = sanitize(profile.preferredAudioLabel)
         val sub = sanitize(profile.preferredSubtitleLabel)
-        return listOf(q, spd, op, subOff, aud, sub).joinToString("|")
+        val opStart = profile.customOpStartMs?.coerceAtLeast(0L)?.toString().orEmpty()
+        val opEnd = profile.customOpEndMs?.coerceAtLeast(0L)?.toString().orEmpty()
+        val edStart = profile.customEdStartMs?.coerceAtLeast(0L)?.toString().orEmpty()
+        return listOf(q, spd, op, subOff, aud, sub, opStart, opEnd, edStart).joinToString("|")
     }
 
     fun deserialize(mangaId: Long, raw: String): SeriesWatchProfile? {
@@ -67,6 +81,9 @@ object SeriesWatchProfileStore {
             subtitleOffsetMs = parts[3].toIntOrNull()?.let { SyncOffsetController.clampSubtitleOffsetMs(it) },
             preferredAudioLabel = parts[4].ifBlank { null },
             preferredSubtitleLabel = parts[5].ifBlank { null },
+            customOpStartMs = parts.getOrNull(6)?.toLongOrNull()?.coerceAtLeast(0L),
+            customOpEndMs = parts.getOrNull(7)?.toLongOrNull()?.coerceAtLeast(0L),
+            customEdStartMs = parts.getOrNull(8)?.toLongOrNull()?.coerceAtLeast(0L),
         )
     }
 
