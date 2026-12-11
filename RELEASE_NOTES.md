@@ -1,5 +1,12 @@
 # XianStream Release Notes
 
+## v5.5.1 — Manifest Security Hardening
+
+### Changed
+- **Cleaner AndroidManifest for Security Scanners**: Scoped `WRITE_EXTERNAL_STORAGE` to `maxSdkVersion="29"`, removed legacy `requestLegacyExternalStorage`/`preserveLegacyExternalStorage` flags, removed the unused protected permission `READ_APP_SPECIFIC_LOCALES`, stripped the exported `ShizukuProvider` (`INTERACT_ACROSS_USERS_FULL`) from the merged manifest, and re-enabled default Android WebView Safe Browsing.
+
+---
+
 ## v5.5 — Custom Nano Banana 3 Jade & Gold Icon Pack
 
 ### Added
