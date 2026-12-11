@@ -1,5 +1,16 @@
 # XianStream Release Notes
 
+## v6.2 — Auto-Failover, Precision Sync Studio, De-Band Shader & Series Profiles
+
+### Added
+- **Auto-Failover Mirror Switching (`MirrorFailoverController`)**: Automatically hot-swaps to the next healthy server mirror at the exact current timestamp when an online stream throws a network/HTTP error or stalls buffering for >8 seconds, prioritizing the highest-resolution remaining mirror.
+- **Bluetooth Audio Sync & Subtitle Timing Studio (`SyncOffsetController`)**: Added real-time `±500 ms` Bluetooth lip-sync adjustment (`25 ms` steps via Media3 `ForwardingAudioSink`), `±5.0 s` live SRT/VTT subtitle timing offset (`100 ms` steps), and a **`+ Load Sub`** picker for external `.srt`/`.ass`/`.vtt` files inside Cinema Settings.
+- **De-Banding & Dark-Scene Denoise GLSL Shader (`DebandDenoiseEffect`)**: Added a 4-tap edge-preserving OpenGL ES de-banding pass (`DeBand` preset + light pass in `Crisp`/`Vivid`, guarded by `ThermalCasGuard`) to clean up dark-scene macroblocking and gradient banding while preserving sharp lineart.
+- **Visual OP/ED Seekbar Shading & Online Scrub Previews**: Shaded detected/learned OP (Jade) and ED (Gold) ranges directly on the timeline scrubber, added chapter/bookmark labels (`Opening (OP)`, `Ending (ED)`, bookmark title) to the scrub preview card, and enabled online keyframe thumbnails for direct MP4/MKV/WebM streams.
+- **Per-Series Watch Profiles (`SeriesWatchProfileStore`)**: Automatically remembers preferred quality mirror, playback speed, skip-OP duration, and subtitle sync offset independently for each donghua series.
+
+---
+
 ## v6.1.1 — Quality Picker Fix & 60 FPS Smooth Cinema Engine
 
 ### Fixed

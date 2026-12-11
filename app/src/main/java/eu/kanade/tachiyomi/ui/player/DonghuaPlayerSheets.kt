@@ -57,6 +57,7 @@ import eu.kanade.tachiyomi.ui.player.engine.ResolutionCap
 import eu.kanade.tachiyomi.ui.player.engine.SceneBookmark
 import eu.kanade.tachiyomi.ui.player.engine.StreamDiagnosticsSnapshot
 import eu.kanade.tachiyomi.ui.player.engine.SubtitleEdgeStyle
+import eu.kanade.tachiyomi.ui.player.engine.SyncOffsetController
 import eu.kanade.tachiyomi.ui.player.engine.TrackSelectorHelper
 import eu.kanade.tachiyomi.ui.player.engine.VideoTrackOption
 import eu.kanade.tachiyomi.ui.player.engine.WarmFilterPreset
@@ -78,6 +79,8 @@ internal fun BoxScope.CinemaSettingsSheet(
     fidelityPreset: FidelityPreset,
     audioPreset: CinemaAudioPreset,
     abLoopState: AbLoopState,
+    audioSyncOffsetMs: Int,
+    subtitleOffsetMs: Int,
     showDiagnosticsSheet: Boolean,
     onClose: () -> Unit,
     onSelectSkipIntro: (Int) -> Unit,
@@ -95,6 +98,11 @@ internal fun BoxScope.CinemaSettingsSheet(
     onToggleAbLoop: () -> Unit,
     onCaptureFrame: () -> Unit,
     onToggleDiagnostics: () -> Unit,
+    onStepAudioSync: (Int) -> Unit,
+    onResetAudioSync: () -> Unit,
+    onStepSubtitleSync: (Int) -> Unit,
+    onResetSubtitleSync: () -> Unit,
+    onLoadExternalSubtitle: () -> Unit,
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -188,7 +196,10 @@ internal fun BoxScope.CinemaSettingsSheet(
                         )
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     FidelityPreset.entries.forEach { preset ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -375,6 +386,105 @@ internal fun BoxScope.CinemaSettingsSheet(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFF141C1F),
+                        modifier = Modifier.clickable { onStepAudioSync(-1) },
+                    ) {
+                        Text(
+                            text = "-25ms",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (audioSyncOffsetMs != 0) Color(0xDD0F6B50) else Color(0xFF141C1F),
+                        modifier = Modifier.clickable(onClick = onResetAudioSync),
+                    ) {
+                        Text(
+                            text = SyncOffsetController.formatOffsetBadge("BT Sync", audioSyncOffsetMs),
+                            color = if (audioSyncOffsetMs != 0) Color(0xFFE8C06A) else Color(0xFF5EEAD4),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFF141C1F),
+                        modifier = Modifier.clickable { onStepAudioSync(1) },
+                    ) {
+                        Text(
+                            text = "+25ms",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFF141C1F),
+                        modifier = Modifier.clickable { onStepSubtitleSync(-1) },
+                    ) {
+                        Text(
+                            text = "-0.1s",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (subtitleOffsetMs != 0) Color(0xDD0F6B50) else Color(0xFF141C1F),
+                        modifier = Modifier.clickable(onClick = onResetSubtitleSync),
+                    ) {
+                        Text(
+                            text = SyncOffsetController.formatOffsetBadge("Sub", subtitleOffsetMs),
+                            color = if (subtitleOffsetMs != 0) Color(0xFFE8C06A) else Color(0xFF5EEAD4),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFF141C1F),
+                        modifier = Modifier.clickable { onStepSubtitleSync(1) },
+                    ) {
+                        Text(
+                            text = "+0.1s",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFF142220),
+                        modifier = Modifier.clickable(onClick = onLoadExternalSubtitle),
+                    ) {
+                        Text(
+                            text = "+ Load Sub",
+                            color = Color(0xFFE8C06A),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                         )
                     }
                 }

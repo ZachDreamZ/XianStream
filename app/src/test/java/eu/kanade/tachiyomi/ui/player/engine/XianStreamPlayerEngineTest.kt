@@ -79,7 +79,8 @@ class XianStreamPlayerEngineTest {
 
         FidelityPreset.ORIGINAL.next() shouldBe FidelityPreset.CRISP_360P
         FidelityPreset.CRISP_360P.next() shouldBe FidelityPreset.CINEMA_VIVID
-        FidelityPreset.CINEMA_VIVID.next() shouldBe FidelityPreset.ORIGINAL
+        FidelityPreset.CINEMA_VIVID.next() shouldBe FidelityPreset.DEBAND_CLEAN
+        FidelityPreset.DEBAND_CLEAN.next() shouldBe FidelityPreset.ORIGINAL
         FidelityPreset.fromOrdinalSafe(99) shouldBe FidelityPreset.ORIGINAL
     }
 
@@ -546,5 +547,66 @@ class XianStreamPlayerEngineTest {
         FpsPreferenceMode.SMOOTH_60.next() shouldBe FpsPreferenceMode.HIGH_REFRESH
         FpsPreferenceMode.HIGH_REFRESH.next() shouldBe FpsPreferenceMode.AUTO
         FpsPreferenceMode.fromOrdinalSafe(99) shouldBe FpsPreferenceMode.SMOOTH_60
+    }
+
+    @Test
+    fun `v6_2 auto-failover, Bluetooth sync, SRT shifting, de-band shader, and series profiles work cleanly`() {
+        // 1. Auto-Failover Mirror Switching picks highest-quality untried mirror and detects 8s stalls
+        val mirrors = listOf(
+            Video("m1", "1080p - Server A", "m1"),
+            Video("m2", "720p - Server B", "m2"),
+            Video("m3", "1080p 60fps - Server C", "m3"),
+        )
+        val fail1 = MirrorFailoverController.pickNextHealthyMirror(mirrors, 0, emptySet(), "Error 2004")
+        fail1?.nextIndex shouldBe 2
+        fail1?.nextQuality shouldBe "1080p 60fps - Server C"
+
+        val fail2 = MirrorFailoverController.pickNextHealthyMirror(mirrors, 2, setOf(0), "8s Stall")
+        fail2?.nextIndex shouldBe 1
+
+        MirrorFailoverController.pickNextHealthyMirror(mirrors, 1, setOf(0, 2), "8s Stall") shouldBe null
+        MirrorFailoverController.shouldTriggerStallFailover(true, 7_999L, 3, 0) shouldBe false
+        MirrorFailoverController.shouldTriggerStallFailover(true, 8_000L, 3, 0) shouldBe true
+        MirrorFailoverController.shouldTriggerStallFailover(true, 8_000L, 3, 2) shouldBe false
+
+        // 2. Bluetooth Audio Sync & SRT/VTT Subtitle Timing Offset
+        SyncOffsetController.stepAudioOffsetMs(0, -4) shouldBe -100
+        SyncOffsetController.stepAudioOffsetMs(-500, -1) shouldBe -500
+        SyncOffsetController.stepSubtitleOffsetMs(0, 5) shouldBe 500
+        SyncOffsetController.formatOffsetBadge("BT Sync", -150) shouldBe "BT Sync: -150ms"
+        SyncOffsetController.formatOffsetBadge("Sub", 1200) shouldBe "Sub: +1.2s"
+        SyncOffsetController.formatOffsetBadge("Sub", 0) shouldBe "Sub: 0ms"
+
+        val sampleSrt = "1\n00:00:01,500 --> 00:00:03,000\nHello Daoist\n"
+        SyncOffsetController.shiftSrtOrVttContent(sampleSrt, 500) shouldBe
+            "1\n00:00:02,000 --> 00:00:03,500\nHello Daoist\n"
+        SyncOffsetController.shiftSrtOrVttContent(sampleSrt, -2_000) shouldBe
+            "1\n00:00:00,000 --> 00:00:01,000\nHello Daoist\n"
+
+        // 3. De-Band & Dark-Scene Denoise GLSL Effect
+        DebandDenoiseEffect(1.5f).clampedStrength shouldBe 1.0f
+        DebandDenoiseEffect(-0.2f).clampedStrength shouldBe 0.0f
+        DonghuaFidelityEnhancer.buildEffects(FidelityPreset.DEBAND_CLEAN)
+            .any { it is DebandDenoiseEffect } shouldBe true
+        DonghuaFidelityEnhancer.buildEffects(FidelityPreset.CRISP_360P).any { it is DebandDenoiseEffect } shouldBe true
+
+        // 4. Per-Series Watch Profile round-trip
+        val profile = SeriesWatchProfile(
+            mangaId = 77L,
+            preferredQualityHint = "1080p 60fps|Server B",
+            playbackSpeed = 1.25f,
+            skipIntroSeconds = 110,
+            subtitleOffsetMs = -300,
+            preferredAudioLabel = "Chinese",
+            preferredSubtitleLabel = "English",
+        )
+        val encoded = SeriesWatchProfileStore.serialize(profile)
+        val decoded = SeriesWatchProfileStore.deserialize(77L, encoded)
+        decoded?.preferredQualityHint shouldBe "1080p 60fps Server B"
+        decoded?.playbackSpeed shouldBe 1.25f
+        decoded?.skipIntroSeconds shouldBe 110
+        decoded?.subtitleOffsetMs shouldBe -300
+        decoded?.preferredAudioLabel shouldBe "Chinese"
+        decoded?.preferredSubtitleLabel shouldBe "English"
     }
 }

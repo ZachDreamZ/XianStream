@@ -38,7 +38,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -63,6 +65,7 @@ internal fun PlayerControlsOverlay(
     isScrubbing: Boolean,
     scrubDeltaMs: Long,
     scrubPreviewBitmap: Bitmap?,
+    scrubChapterLabel: String?,
     bufferedAheadSeconds: Long,
     durationMs: Long,
     playbackSpeed: Float,
@@ -80,6 +83,8 @@ internal fun PlayerControlsOverlay(
     fidelityBadge: String?,
     liveStatusStrip: String,
     sceneBookmarkFractions: List<Float>,
+    opRangeFraction: ClosedFloatingPointRange<Float>?,
+    edStartFraction: Float?,
     telemetry: IdmStreamTelemetry,
     onBack: () -> Unit,
     onEnterPiP: () -> Unit,
@@ -409,6 +414,16 @@ internal fun PlayerControlsOverlay(
                         }
                         val sign = if (scrubDeltaMs >= 0L) "+" else "-"
                         val absDelta = kotlin.math.abs(scrubDeltaMs)
+                        if (!scrubChapterLabel.isNullOrBlank()) {
+                            Text(
+                                text = scrubChapterLabel,
+                                color = Color(0xFFE8C06A),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Text(
                             text = "${formatTime(currentPositionMs)}  ($sign${formatTime(absDelta)})",
                             color = Color(0xFF5EEAD4),
@@ -447,7 +462,7 @@ internal fun PlayerControlsOverlay(
                             inactiveTrackColor = Color(0x55FFFFFF),
                         ),
                     )
-                    if (sceneBookmarkFractions.isNotEmpty()) {
+                    if (sceneBookmarkFractions.isNotEmpty() || opRangeFraction != null || edStartFraction != null) {
                         Canvas(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -455,6 +470,31 @@ internal fun PlayerControlsOverlay(
                                 .padding(horizontal = 10.dp),
                         ) {
                             val cy = size.height / 2f
+                            val barH = 4.dp.toPx()
+                            val corner = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                            opRangeFraction?.let { range ->
+                                val sx = range.start.coerceIn(0f, 1f) * size.width
+                                val ex = range.endInclusive.coerceIn(range.start, 1f) * size.width
+                                if (ex > sx) {
+                                    drawRoundRect(
+                                        color = Color(0x665EEAD4),
+                                        topLeft = Offset(sx, cy - barH / 2f),
+                                        size = Size(ex - sx, barH),
+                                        cornerRadius = corner,
+                                    )
+                                }
+                            }
+                            edStartFraction?.let { edStart ->
+                                val sx = edStart.coerceIn(0f, 1f) * size.width
+                                if (size.width > sx) {
+                                    drawRoundRect(
+                                        color = Color(0x66E8C06A),
+                                        topLeft = Offset(sx, cy - barH / 2f),
+                                        size = Size(size.width - sx, barH),
+                                        cornerRadius = corner,
+                                    )
+                                }
+                            }
                             sceneBookmarkFractions.forEach { frac ->
                                 val x = (frac.coerceIn(0f, 1f)) * size.width
                                 drawCircle(
