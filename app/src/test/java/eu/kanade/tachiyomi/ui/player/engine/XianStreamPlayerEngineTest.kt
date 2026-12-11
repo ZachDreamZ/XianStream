@@ -13,9 +13,9 @@ import io.kotest.matchers.shouldBe
 import kotlinx.serialization.protobuf.ProtoBuf
 import okio.Buffer
 import org.junit.jupiter.api.Test
-import java.util.Locale
 import org.junit.jupiter.api.parallel.Execution
 import org.junit.jupiter.api.parallel.ExecutionMode
+import java.util.Locale
 
 @Execution(ExecutionMode.CONCURRENT)
 class XianStreamPlayerEngineTest {
