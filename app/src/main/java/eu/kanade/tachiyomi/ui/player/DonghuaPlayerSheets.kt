@@ -51,9 +51,12 @@ import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadStatus
 import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadTask
 import eu.kanade.tachiyomi.ui.player.engine.PlaybackLoopController
 import eu.kanade.tachiyomi.ui.player.engine.ResolutionCap
+import eu.kanade.tachiyomi.ui.player.engine.SceneBookmark
 import eu.kanade.tachiyomi.ui.player.engine.StreamDiagnosticsSnapshot
+import eu.kanade.tachiyomi.ui.player.engine.SubtitleEdgeStyle
 import eu.kanade.tachiyomi.ui.player.engine.TrackSelectorHelper
 import tachiyomi.domain.chapter.model.Chapter
+import java.util.Locale
 
 @Composable
 internal fun BoxScope.CinemaSettingsSheet(
@@ -62,6 +65,10 @@ internal fun BoxScope.CinemaSettingsSheet(
     subtitleGoldState: Boolean,
     autoPlayNextEnabled: Boolean,
     subtitleScaleState: Int,
+    subtitleEdgeStyle: SubtitleEdgeStyle,
+    subtitleBottomPaddingPct: Int,
+    nightDimmerPercent: Int,
+    isCastActive: Boolean,
     fidelityPreset: FidelityPreset,
     audioPreset: CinemaAudioPreset,
     abLoopState: AbLoopState,
@@ -71,6 +78,11 @@ internal fun BoxScope.CinemaSettingsSheet(
     onToggleSubtitleGold: () -> Unit,
     onToggleAutoPlayNext: () -> Unit,
     onCycleSubtitleScale: () -> Unit,
+    onCycleSubtitleEdgeStyle: () -> Unit,
+    onCycleSubtitlePadding: () -> Unit,
+    onCycleNightDimmer: () -> Unit,
+    onAddSceneBookmark: () -> Unit,
+    onCastToTv: () -> Unit,
     onSelectFidelity: (FidelityPreset) -> Unit,
     onSelectAudioPreset: (CinemaAudioPreset) -> Unit,
     onToggleAbLoop: () -> Unit,
@@ -275,6 +287,72 @@ internal fun BoxScope.CinemaSettingsSheet(
                                 style = MaterialTheme.typography.labelSmall,
                             )
                         }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFF141C1F),
+                        modifier = Modifier.clickable(onClick = onCycleSubtitleEdgeStyle),
+                    ) {
+                        Text(
+                            text = "Sub: ${subtitleEdgeStyle.badge}",
+                            color = Color(0xFF5EEAD4),
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFF141C1F),
+                        modifier = Modifier.clickable(onClick = onCycleSubtitlePadding),
+                    ) {
+                        Text(
+                            text = "Pos: $subtitleBottomPaddingPct%",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (nightDimmerPercent > 0) Color(0xDD0F6B50) else Color(0xFF141C1F),
+                        modifier = Modifier.clickable(onClick = onCycleNightDimmer),
+                    ) {
+                        Text(
+                            text = if (nightDimmerPercent > 0) "Dim: $nightDimmerPercent%" else "Dim: OFF",
+                            color = if (nightDimmerPercent > 0) Color(0xFFE8C06A) else Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFF141C1F),
+                        modifier = Modifier.clickable(onClick = onAddSceneBookmark),
+                    ) {
+                        Text(
+                            text = "+ Scene Mark",
+                            color = Color(0xFF5EEAD4),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isCastActive) Color(0xDD0F6B50) else Color(0xFF141C1F),
+                        modifier = Modifier.clickable(onClick = onCastToTv),
+                    ) {
+                        Text(
+                            text = if (isCastActive) "Cast Proxy: ON" else "Cast / TV Proxy",
+                            color = if (isCastActive) Color(0xFFE8C06A) else Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
                     }
                 }
             }
@@ -507,7 +585,12 @@ internal fun BoxScope.EpisodeQuickSwitcherDrawer(
     episodes: List<Chapter>,
     currentEpisodeId: Long?,
     offlineTasks: Map<Long, OfflineDownloadTask>,
+    offlineStorageBytes: Long,
+    sceneBookmarks: List<SceneBookmark>,
     isEpisodeDownloaded: (Long) -> Boolean,
+    onQueueNextOffline: (Int) -> Unit,
+    onJumpToBookmark: (Long) -> Unit,
+    onRemoveBookmark: (Long) -> Unit,
     onClose: () -> Unit,
     onSelectEpisode: (Chapter) -> Unit,
 ) {
@@ -542,6 +625,76 @@ internal fun BoxScope.EpisodeQuickSwitcherDrawer(
                     )
                     TextButton(onClick = onClose) {
                         Text("Close ✕", color = Color.White)
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val storageMb = String.format(Locale.US, "%.1f MB offline", offlineStorageBytes / (1024.0 * 1024.0))
+                    Text(
+                        text = storageMb,
+                        color = Color(0xFF9EB5B0),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xDD0F6B50),
+                        modifier = Modifier.clickable { onQueueNextOffline(3) },
+                    ) {
+                        Text(
+                            text = "Queue +3 Offline",
+                            color = Color(0xFFE8C06A),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+                if (sceneBookmarks.isNotEmpty()) {
+                    Text(
+                        text = "SCENE BOOKMARKS",
+                        color = Color(0xFFE8C06A),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        sceneBookmarks.take(5).forEach { bm ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFF142220),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onJumpToBookmark(bm.positionMs) },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "${formatTime(bm.positionMs)} · ${bm.label}",
+                                        color = Color(0xFF5EEAD4),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = "✕",
+                                        color = Color(0xFFA9C4BE),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier
+                                            .clickable { onRemoveBookmark(bm.id) }
+                                            .padding(start = 8.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))

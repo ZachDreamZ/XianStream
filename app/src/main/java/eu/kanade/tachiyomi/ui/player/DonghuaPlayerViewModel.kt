@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.ui.player
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -95,6 +97,7 @@ class DonghuaPlayerViewModel(
     private var sessionStartMs: Long = System.currentTimeMillis()
     private var prebufferedNextEpisodeId: Long? = null
     private val syncedEpisodeIds = mutableSetOf<Long>()
+    private val autoQueuedEpisodeIds = mutableSetOf<Long>()
     private var loadEpisodeJob: Job? = null
 
     init {
@@ -187,6 +190,64 @@ class DonghuaPlayerViewModel(
 
     fun isEpisodeDownloaded(episodeId: Long): Boolean = offlineDownloader.isDownloaded(episodeId)
 
+    fun getTotalOfflineStorageBytes(): Long = offlineDownloader.getTotalOfflineStorageBytes()
+
+    fun queueNextEpisodesOffline(count: Int) {
+        if (count <= 0) return
+        val current = _state.value.currentEpisode ?: return
+        val donghua = _state.value.donghua ?: return
+        val currentIndex = episodeList.indexOfFirst { it.id == current.id }
+        if (currentIndex < 0) return
+        val candidates = episodeList
+            .drop(currentIndex + 1)
+            .filter { it.mangaId == donghua.id && !it.read && !offlineDownloader.isDownloaded(it.id) }
+            .take(count)
+        if (candidates.isEmpty()) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            for (ep in candidates) {
+                val vids = connectionPreWarmer.getCachedVideos(ep.id)
+                    ?: resolveVideosForEpisode(donghua, ep).also {
+                        connectionPreWarmer.putCachedVideos(ep.id, it)
+                    }
+                vids.firstOrNull()?.let { video ->
+                    offlineDownloader.startDownload(
+                        episodeId = ep.id,
+                        donghuaTitle = donghua.title,
+                        episodeName = ep.name,
+                        video = video,
+                    )
+                }
+            }
+        }
+    }
+
+    fun onGaplessTransitionToNext(): Boolean {
+        val nextEp = _state.value.preloadedNextEpisode ?: return false
+        val nextVid = _state.value.preloadedNextVideo ?: return false
+        val donghua = _state.value.donghua ?: return false
+        if (nextEp.mangaId != donghua.id) return false
+        val idx = episodeList.indexOfFirst { it.id == nextEp.id }
+        sessionStartMs = System.currentTimeMillis()
+        prebufferedNextEpisodeId = null
+        _state.update {
+            it.copy(
+                isLoading = false,
+                errorMessage = null,
+                currentEpisode = nextEp,
+                videos = listOf(nextVid),
+                selectedVideoIndex = 0,
+                resumePositionMs = 0L,
+                hasPreviousEpisode = idx > 0,
+                hasNextEpisode = idx >= 0 && idx < episodeList.lastIndex,
+                isPlayingOffline = offlineDownloader.isDownloaded(nextEp.id),
+                preloadedNextEpisode = null,
+                preloadedNextVideo = null,
+            )
+        }
+        return true
+    }
+
     /**
      * Triggered when playback crosses 75% of the current episode.
      * Pre-caches the start of the next episode into SimpleCache for 0 ms transition.
@@ -197,16 +258,27 @@ class DonghuaPlayerViewModel(
         val currentIndex = episodeList.indexOfFirst { it.id == current.id }
         val nextEpisode = episodeList.getOrNull(currentIndex + 1) ?: return
         if (prebufferedNextEpisodeId == nextEpisode.id) return
-        if (offlineDownloader.isDownloaded(nextEpisode.id)) return
         prebufferedNextEpisodeId = nextEpisode.id
 
         viewModelScope.launch(Dispatchers.IO) {
-            val nextVideos = connectionPreWarmer.getCachedVideos(nextEpisode.id)
-                ?: resolveVideosForEpisode(donghua, nextEpisode).also {
-                    connectionPreWarmer.putCachedVideos(nextEpisode.id, it)
+            val offlineNext = offlineDownloader.getDownloadedVideo(nextEpisode.id)
+            val nextVideo = offlineNext ?: (
+                connectionPreWarmer.getCachedVideos(nextEpisode.id)
+                    ?: resolveVideosForEpisode(donghua, nextEpisode).also {
+                        connectionPreWarmer.putCachedVideos(nextEpisode.id, it)
+                    }
+                ).firstOrNull()
+            if (nextVideo != null) {
+                if (offlineNext == null && videoPrefs.nextEpisodePrebuffer.get()) {
+                    videoCacheManager.prebufferNextEpisode(nextVideo, prebufferBytes = 24L * 1024L * 1024L)
                 }
-            nextVideos.firstOrNull()?.let { video ->
-                videoCacheManager.prebufferNextEpisode(video, prebufferBytes = 24L * 1024L * 1024L)
+                _state.update { st ->
+                    if (st.currentEpisode?.id == current.id) {
+                        st.copy(preloadedNextEpisode = nextEpisode, preloadedNextVideo = nextVideo)
+                    } else {
+                        st
+                    }
+                }
             }
         }
     }
@@ -242,6 +314,8 @@ class DonghuaPlayerViewModel(
                 hasPreviousEpisode = index > 0,
                 hasNextEpisode = index >= 0 && index < episodeList.lastIndex,
                 resumePositionMs = (episode.lastPageRead.coerceAtLeast(0)) * 1000L,
+                preloadedNextEpisode = null,
+                preloadedNextVideo = null,
             )
         }
 
@@ -394,10 +468,32 @@ class DonghuaPlayerViewModel(
                         setupJobOnFailure = true,
                     )
                 }
+                if (eval.isCompleted) {
+                    if (videoPrefs.autoDeleteWatchedOffline.get() && offlineDownloader.isDownloaded(episode.id)) {
+                        offlineDownloader.deleteDownload(episode.id)
+                    }
+                    val autoNextCount = videoPrefs.autoDownloadNextCount.get().coerceIn(0, 5)
+                    if (autoNextCount > 0 && autoQueuedEpisodeIds.add(episode.id)) {
+                        val wifiOk = !videoPrefs.autoDownloadWifiOnly.get() || isUnmeteredWifi()
+                        if (wifiOk) {
+                            queueNextEpisodesOffline(autoNextCount)
+                        }
+                    }
+                }
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e) { "Failed to save donghua watch progress" }
             }
         }
+    }
+
+    private fun isUnmeteredWifi(): Boolean {
+        return runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        }.getOrDefault(false)
     }
 
     private fun isDirectVideoUrl(url: String): Boolean {
@@ -420,6 +516,8 @@ class DonghuaPlayerViewModel(
         val hasPreviousEpisode: Boolean = false,
         val hasNextEpisode: Boolean = false,
         val isPlayingOffline: Boolean = false,
+        val preloadedNextEpisode: Chapter? = null,
+        val preloadedNextVideo: Video? = null,
         val errorMessage: String? = null,
     ) {
         val activeVideo: Video?

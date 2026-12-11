@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.ui.player
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -32,8 +36,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,6 +58,9 @@ internal fun PlayerControlsOverlay(
     isPlayingOffline: Boolean,
     downloadTask: OfflineDownloadTask?,
     currentPositionMs: Long,
+    isScrubbing: Boolean,
+    scrubDeltaMs: Long,
+    scrubPreviewBitmap: Bitmap?,
     bufferedAheadSeconds: Long,
     durationMs: Long,
     playbackSpeed: Float,
@@ -361,6 +371,44 @@ internal fun PlayerControlsOverlay(
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = 20.dp, vertical = 12.dp),
         ) {
+            if (isScrubbing) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xEE09100F),
+                    border = BorderStroke(1.dp, Color(0x885EEAD4)),
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(bottom = 8.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (scrubPreviewBitmap != null) {
+                            Image(
+                                bitmap = scrubPreviewBitmap.asImageBitmap(),
+                                contentDescription = "Scrub preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .width(160.dp)
+                                    .height(90.dp)
+                                    .clip(RoundedCornerShape(8.dp)),
+                            )
+                        }
+                        val sign = if (scrubDeltaMs >= 0L) "+" else "-"
+                        val absDelta = kotlin.math.abs(scrubDeltaMs)
+                        Text(
+                            text = "${formatTime(currentPositionMs)}  ($sign${formatTime(absDelta)})",
+                            color = Color(0xFF5EEAD4),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,

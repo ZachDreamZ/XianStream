@@ -236,6 +236,37 @@ class IdmOfflineVideoDownloader(
         _tasks.update { it - episodeId }
     }
 
+    fun pauseAll() {
+        activeJobs.values.forEach { it.cancel() }
+        activeJobs.clear()
+    }
+
+    fun clearAllDownloads() {
+        pauseAll()
+        offlineRootDir.listFiles()?.forEach { it.deleteRecursively() }
+        _tasks.value = emptyMap()
+    }
+
+    fun getTotalOfflineStorageBytes(): Long {
+        return offlineRootDir.walkTopDown()
+            .filter { it.isFile }
+            .sumOf { it.length() }
+    }
+
+    fun listDownloadedEpisodeIds(): Set<Long> {
+        return offlineRootDir.listFiles()
+            ?.mapNotNull { dir ->
+                if (!dir.isDirectory || !dir.name.startsWith("ep_")) return@mapNotNull null
+                val epId = dir.name.removePrefix("ep_").toLongOrNull() ?: return@mapNotNull null
+                val hasVideo = dir.listFiles()?.any {
+                    it.isFile && it.extension.lowercase() in VIDEO_EXTENSIONS && !it.name.endsWith(".part")
+                } == true
+                epId.takeIf { hasVideo }
+            }
+            ?.toSet()
+            .orEmpty()
+    }
+
     private suspend fun downloadDirectIdmOffline(
         episodeId: Long,
         donghuaTitle: String,
