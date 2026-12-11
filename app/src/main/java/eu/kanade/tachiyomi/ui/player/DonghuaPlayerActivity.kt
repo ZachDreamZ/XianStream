@@ -189,6 +189,7 @@ class DonghuaPlayerActivity : BaseActivity() {
         persistCurrentProgress()
         runCatching { loudnessEnhancer?.release() }
         loudnessEnhancer = null
+        loudnessSessionId = C.AUDIO_SESSION_ID_UNSET
         hlsPrefetcher?.release()
         hlsPrefetcher = null
         exoPlayer?.release()
@@ -392,6 +393,9 @@ class DonghuaPlayerActivity : BaseActivity() {
             player.addListener(listener)
             onDispose {
                 player.removeListener(listener)
+                runCatching { loudnessEnhancer?.release() }
+                loudnessEnhancer = null
+                loudnessSessionId = C.AUDIO_SESSION_ID_UNSET
                 hlsPrefetcher?.release()
                 hlsPrefetcher = null
                 if (exoPlayer === player) {
@@ -628,6 +632,12 @@ class DonghuaPlayerActivity : BaseActivity() {
                 },
         ) {
             if (state.activeVideo != null) {
+                val captionStyle = remember(subtitleGoldState) {
+                    TrackSelectorHelper.buildCaptionStyle(subtitleGoldState)
+                }
+                val captionKey = remember(subtitleGoldState, subtitleScaleState) {
+                    (if (subtitleGoldState) 1 else 0) * 1000 + subtitleScaleState
+                }
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
@@ -636,11 +646,13 @@ class DonghuaPlayerActivity : BaseActivity() {
                             useController = false
                             resizeMode = currentResizeMode.first
                             subtitleView?.apply {
-                                setStyle(TrackSelectorHelper.buildCaptionStyle(videoPrefs.subtitleGoldAccent.get()))
-                                val scale = videoPrefs.subtitleScalePercent.get().coerceIn(75, 150) / 100f
-                                setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale)
+                                setStyle(captionStyle)
+                                setFractionalTextSize(
+                                    SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * (subtitleScaleState / 100f),
+                                )
                                 setBottomPaddingFraction(0.08f)
                             }
+                            tag = captionKey
                             layoutParams = FrameLayout.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -654,11 +666,18 @@ class DonghuaPlayerActivity : BaseActivity() {
                         if (view.resizeMode != currentResizeMode.first) {
                             view.resizeMode = currentResizeMode.first
                         }
-                        view.subtitleView?.apply {
-                            setStyle(TrackSelectorHelper.buildCaptionStyle(subtitleGoldState))
-                            val scale = subtitleScaleState / 100f
-                            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale)
+                        if (view.tag != captionKey) {
+                            view.tag = captionKey
+                            view.subtitleView?.apply {
+                                setStyle(captionStyle)
+                                setFractionalTextSize(
+                                    SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * (subtitleScaleState / 100f),
+                                )
+                            }
                         }
+                    },
+                    onRelease = { view ->
+                        view.player = null
                     },
                 )
             }

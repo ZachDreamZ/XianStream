@@ -13,6 +13,7 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.model.Video
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import logcat.LogPriority
@@ -23,6 +24,7 @@ import okhttp3.Request
 import tachiyomi.core.common.util.system.logcat
 import java.io.File
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Manages XianStream's persistent Media3 LRU disk cache, dedicated high-concurrency
@@ -38,6 +40,7 @@ class VideoCacheManager(
     private val preferences: VideoOptimizationPreferences,
 ) {
     private val prebufferScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val activePrebufferJob = AtomicReference<Job?>(null)
 
     /**
      * Dedicated OkHttpClient tuned for IDM-style parallel video streaming:
@@ -90,7 +93,7 @@ class VideoCacheManager(
         val url = video.videoUrl ?: video.url
         if (url.startsWith("content://") || url.startsWith("file://")) return
 
-        prebufferScope.launch {
+        val newJob = prebufferScope.launch {
             runCatching {
                 if (url.contains(".m3u8", ignoreCase = true)) {
                     val prefetcher = HlsSegmentPrefetcher(
@@ -131,6 +134,7 @@ class VideoCacheManager(
                 logcat(LogPriority.WARN, it) { "Next-episode prebuffer skipped for $url" }
             }
         }
+        activePrebufferJob.getAndSet(newJob)?.cancel()
     }
 
     internal fun writeChunkToCache(cacheKey: String, position: Long, data: ByteArray) {

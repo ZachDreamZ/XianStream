@@ -40,6 +40,7 @@ object VideoOptimizationEngine {
         headersProvider: () -> Headers? = { null },
         telemetryFlow: MutableStateFlow<IdmStreamTelemetry>? = null,
     ): ExoPlayer {
+        val appContext = context.applicationContext
         val maxBufferMs = preferences.maxBufferSeconds.get().coerceIn(30, 300) * 1000
         val minBufferMs = (maxBufferMs / 3).coerceIn(15_000, maxBufferMs)
 
@@ -58,7 +59,7 @@ object VideoOptimizationEngine {
             .build()
 
         // 2. Adaptive TrackSelector (supports seamless HEVC/VP9/AV1 switching on 1 Mbps links)
-        val trackSelector = DefaultTrackSelector(context).apply {
+        val trackSelector = DefaultTrackSelector(appContext).apply {
             val paramsBuilder = buildUponParameters()
                 .setAllowVideoMixedMimeTypeAdaptiveness(true)
                 .setAllowVideoNonSeamlessAdaptiveness(true)
@@ -72,7 +73,7 @@ object VideoOptimizationEngine {
         }
 
         // 3. Hardware-Accelerated RenderersFactory with async MediaCodec queueing
-        val renderersFactory = DefaultRenderersFactory(context).apply {
+        val renderersFactory = DefaultRenderersFactory(appContext).apply {
             setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             setEnableDecoderFallback(true)
             if (preferences.hardwareAsyncDecoding.get()) {
@@ -94,7 +95,7 @@ object VideoOptimizationEngine {
             androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(cacheManager.videoOkHttpClient)
         }
 
-        val defaultDataSourceFactory = DefaultDataSource.Factory(context, upstreamFactory)
+        val defaultDataSourceFactory = DefaultDataSource.Factory(appContext, upstreamFactory)
 
         val cacheDataSourceFactory = CacheDataSource.Factory()
             .setCache(cacheManager.simpleCache)
@@ -108,7 +109,7 @@ object VideoOptimizationEngine {
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
-        return ExoPlayer.Builder(context, renderersFactory)
+        return ExoPlayer.Builder(appContext, renderersFactory)
             .setLoadControl(loadControl)
             .setTrackSelector(trackSelector)
             .setMediaSourceFactory(mediaSourceFactory)

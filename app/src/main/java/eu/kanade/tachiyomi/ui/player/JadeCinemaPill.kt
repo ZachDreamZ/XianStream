@@ -153,16 +153,21 @@ fun JadeLiveTelemetryPill(
     isActive: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val pulseTransition = rememberInfiniteTransition(label = "jade_pulse")
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "jade_pulse_alpha",
-    )
+    val dotAlpha = if (isActive) {
+        val pulseTransition = rememberInfiniteTransition(label = "jade_pulse")
+        val animated by pulseTransition.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "jade_pulse_alpha",
+        )
+        animated
+    } else {
+        0.55f
+    }
 
     Surface(
         modifier = modifier,
@@ -179,7 +184,7 @@ fun JadeLiveTelemetryPill(
             Box(
                 modifier = Modifier
                     .size(7.dp)
-                    .alpha(if (isActive) pulseAlpha else 0.55f)
+                    .alpha(dotAlpha)
                     .clip(CircleShape)
                     .background(if (isActive) JadeGlow else ImperialGold),
             )

@@ -32,6 +32,10 @@ class ConnectionPreWarmer(
         val httpUrl = url.toHttpUrlOrNull() ?: return
         val host = httpUrl.host
         val now = System.currentTimeMillis()
+        if (warmedHosts.size >= MAX_WARMED_HOSTS) {
+            warmedHosts.entries.removeIf { now - it.value >= HOST_WARM_TTL_MS }
+            if (warmedHosts.size >= MAX_WARMED_HOSTS) warmedHosts.clear()
+        }
         val lastWarmed = warmedHosts[host] ?: 0L
         if (now - lastWarmed < HOST_WARM_TTL_MS) return
         warmedHosts[host] = now
@@ -61,7 +65,15 @@ class ConnectionPreWarmer(
 
     fun putCachedVideos(episodeId: Long, videos: List<Video>) {
         if (videos.isEmpty()) return
-        videoListCache[episodeId] = CachedVideos(videos, System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        if (videoListCache.size >= MAX_CACHED_EPISODES) {
+            videoListCache.entries.removeIf { now - it.value.timestampMs > VIDEO_CACHE_TTL_MS }
+            if (videoListCache.size >= MAX_CACHED_EPISODES) {
+                val oldestKey = videoListCache.entries.minByOrNull { it.value.timestampMs }?.key
+                if (oldestKey != null) videoListCache.remove(oldestKey)
+            }
+        }
+        videoListCache[episodeId] = CachedVideos(videos, now)
         videos.firstOrNull()?.let { v ->
             prewarmUrl(v.videoUrl ?: v.url)
         }
@@ -75,5 +87,7 @@ class ConnectionPreWarmer(
     companion object {
         private const val HOST_WARM_TTL_MS = 3 * 60 * 1000L // 3 minutes
         private const val VIDEO_CACHE_TTL_MS = 5 * 60 * 1000L // 5 minutes
+        private const val MAX_WARMED_HOSTS = 64
+        private const val MAX_CACHED_EPISODES = 32
     }
 }

@@ -16,8 +16,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.selects.select
@@ -101,6 +103,17 @@ class IdmMultiStreamDataSource(
     private var workerSemaphore: Semaphore? = null
 
     override fun open(dataSpec: DataSpec): Long {
+        // Guard against re-open without prior close() leaking scopes or fallback sockets
+        fallbackDataSource?.let {
+            runCatching { it.close() }
+            fallbackDataSource = null
+        }
+        scope?.cancel()
+        scope = null
+        chunkJobs.values.forEach { it.cancel() }
+        chunkJobs.clear()
+        chunkMap.clear()
+
         currentUri = dataSpec.uri
         currentUrl = dataSpec.uri.toString()
         requestHeaders = buildMergedHeaders(dataSpec)
@@ -342,33 +355,41 @@ class IdmMultiStreamDataSource(
                         reqBuilder.header(k, v)
                     }
                 }
-                okHttpClient.newCall(reqBuilder.build()).execute().use { response ->
-                    val expectedLen = end - start + 1L
-                    val isBounded200 = response.code == 200 && start == 0L &&
-                        response.body.contentLength() in 1L..expectedLen
-                    if (response.code == 206 || isBounded200) {
-                        val bytes = response.body.bytes()
-                        val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(10L)
-                        updateEmaLatency(elapsed)
-                        windowBytesDownloaded.addAndGet(bytes.size.toLong())
+                val call = okHttpClient.newCall(reqBuilder.build())
+                val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+                    if (cause != null) call.cancel()
+                }
+                try {
+                    call.execute().use { response ->
+                        val expectedLen = end - start + 1L
+                        val isBounded200 = response.code == 200 && start == 0L &&
+                            response.body.contentLength() in 1L..expectedLen
+                        if (response.code == 206 || isBounded200) {
+                            val bytes = response.body.bytes()
+                            val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(10L)
+                            updateEmaLatency(elapsed)
+                            windowBytesDownloaded.addAndGet(bytes.size.toLong())
 
-                        // AIMD Additive Increase: gently ramp back up after 6 clean chunks
-                        if (cleanStreak.incrementAndGet() >= 6) {
+                            // AIMD Additive Increase: gently ramp back up after 6 clean chunks
+                            if (cleanStreak.incrementAndGet() >= 6) {
+                                cleanStreak.set(0)
+                                effectiveLimit.updateAndGet { cur -> min(maxConfigured, cur + 1) }
+                            }
+                            return bytes
+                        }
+                        if (response.code == 429 || response.code == 503) {
+                            // AIMD Multiplicative Decrease on CDN rate-limit/congestion
                             cleanStreak.set(0)
-                            effectiveLimit.updateAndGet { cur -> min(maxConfigured, cur + 1) }
+                            effectiveLimit.updateAndGet { cur -> max(2, cur / 2) }
+                            val retryAfterSec = response.header("Retry-After")?.toLongOrNull()?.coerceIn(1L, 5L)
+                            if (retryAfterSec != null) {
+                                delay(retryAfterSec * 1_000L)
+                            }
                         }
-                        return bytes
+                        throw IOException("HTTP ${response.code} for range $start-$end")
                     }
-                    if (response.code == 429 || response.code == 503) {
-                        // AIMD Multiplicative Decrease on CDN rate-limit/congestion
-                        cleanStreak.set(0)
-                        effectiveLimit.updateAndGet { cur -> max(2, cur / 2) }
-                        val retryAfterSec = response.header("Retry-After")?.toLongOrNull()?.coerceIn(1L, 5L)
-                        if (retryAfterSec != null) {
-                            delay(retryAfterSec * 1_000L)
-                        }
-                    }
-                    throw IOException("HTTP ${response.code} for range $start-$end")
+                } finally {
+                    cancelHandle.dispose()
                 }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t

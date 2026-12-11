@@ -14,11 +14,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Semaphore
@@ -280,8 +282,12 @@ class IdmOfflineVideoDownloader(
         val emaChunkMs = AtomicLong(900L)
         val activeWorkers = java.util.concurrent.atomic.AtomicInteger(0)
         val semaphore = Semaphore(connections)
-        val raf = RandomAccessFile(partFile, "rw").apply {
-            if (length() != totalSize) setLength(totalSize)
+        val raf = RandomAccessFile(partFile, "rw")
+        try {
+            if (raf.length() != totalSize) raf.setLength(totalSize)
+        } catch (t: Throwable) {
+            runCatching { raf.close() }
+            throw t
         }
         val fileChannel = raf.channel
 
@@ -567,14 +573,22 @@ class IdmOfflineVideoDownloader(
                 headers?.forEach { (k, v) ->
                     if (!k.equals("Range", ignoreCase = true)) reqBuilder.header(k, v)
                 }
-                cacheManager.videoOkHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                    val expectedLen = end - start + 1L
-                    val isBounded200 = resp.code == 200 && start == 0L &&
-                        resp.body.contentLength() in 1L..expectedLen
-                    if (resp.code == 206 || isBounded200) {
-                        return resp.body.bytes()
+                val call = cacheManager.videoOkHttpClient.newCall(reqBuilder.build())
+                val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+                    if (cause != null) call.cancel()
+                }
+                try {
+                    call.execute().use { resp ->
+                        val expectedLen = end - start + 1L
+                        val isBounded200 = resp.code == 200 && start == 0L &&
+                            resp.body.contentLength() in 1L..expectedLen
+                        if (resp.code == 206 || isBounded200) {
+                            return resp.body.bytes()
+                        }
+                        throw IOException("HTTP ${resp.code}")
                     }
-                    throw IOException("HTTP ${resp.code}")
+                } finally {
+                    cancelHandle.dispose()
                 }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
@@ -593,9 +607,17 @@ class IdmOfflineVideoDownloader(
             try {
                 val reqBuilder = Request.Builder().url(url)
                 headers?.forEach { (k, v) -> reqBuilder.header(k, v) }
-                cacheManager.videoOkHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                    if (resp.isSuccessful) return resp.body.bytes()
-                    throw IOException("HTTP ${resp.code}")
+                val call = cacheManager.videoOkHttpClient.newCall(reqBuilder.build())
+                val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+                    if (cause != null) call.cancel()
+                }
+                try {
+                    call.execute().use { resp ->
+                        if (resp.isSuccessful) return resp.body.bytes()
+                        throw IOException("HTTP ${resp.code}")
+                    }
+                } finally {
+                    cancelHandle.dispose()
                 }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
