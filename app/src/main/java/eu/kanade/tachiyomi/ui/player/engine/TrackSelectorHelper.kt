@@ -3,10 +3,13 @@ package eu.kanade.tachiyomi.ui.player.engine
 import android.graphics.Color
 import android.graphics.Typeface
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.CaptionStyleCompat
+import java.util.Locale
 
 /**
  * Live bandwidth & visual fidelity profiles switchable inside the Jade & Ink player HUD.
@@ -26,6 +29,14 @@ enum class StreamQualityMode(val label: String, val badge: String) {
 /**
  * Explicit resolution cap options for the in-player Quality Picker on HLS/DASH adaptive streams.
  */
+data class MediaTrackOption(
+    val groupIndex: Int,
+    val trackIndex: Int,
+    val label: String,
+    val isSelected: Boolean,
+    val trackType: Int,
+)
+
 enum class ResolutionCap(
     val label: String,
     val badge: String,
@@ -113,6 +124,57 @@ object TrackSelectorHelper {
     fun formatVideoBadge(format: Format?): String? {
         if (format == null) return null
         return formatVideoBadge(format.height, format.sampleMimeType, format.codecs)
+    }
+
+    fun listMediaTracks(player: Player, trackType: Int): List<MediaTrackOption> {
+        val result = mutableListOf<MediaTrackOption>()
+        val groups = player.currentTracks.groups
+        for (gIdx in 0 until groups.size) {
+            val group = groups[gIdx]
+            if (group.type != trackType) continue
+            for (tIdx in 0 until group.length) {
+                if (!group.isTrackSupported(tIdx)) continue
+                val fmt = group.getTrackFormat(tIdx)
+                val lang = fmt.language
+                    ?.takeIf { it.isNotBlank() && it != "und" }
+                    ?.let { Locale.forLanguageTag(it).getDisplayLanguage(Locale.ENGLISH) }
+                    ?.replaceFirstChar { it.uppercase() }
+                val raw = fmt.label?.takeIf { it.isNotBlank() }
+                val label = when {
+                    raw != null && lang != null && !raw.contains(lang, ignoreCase = true) -> "$lang ($raw)"
+                    raw != null -> raw
+                    lang != null -> lang
+                    else -> if (trackType == C.TRACK_TYPE_AUDIO) {
+                        "Audio ${result.size + 1}"
+                    } else {
+                        "Sub ${result.size + 1}"
+                    }
+                }
+                result.add(
+                    MediaTrackOption(
+                        groupIndex = gIdx,
+                        trackIndex = tIdx,
+                        label = label,
+                        isSelected = group.isTrackSelected(tIdx),
+                        trackType = trackType,
+                    ),
+                )
+            }
+        }
+        return result
+    }
+
+    fun selectMediaTrack(player: Player, option: MediaTrackOption) {
+        val groups = player.currentTracks.groups
+        if (option.groupIndex !in 0 until groups.size) return
+        val group = groups[option.groupIndex]
+        val override = TrackSelectionOverride(group.mediaTrackGroup, listOf(option.trackIndex))
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(option.trackType, false)
+            .clearOverridesOfType(option.trackType)
+            .addOverride(override)
+            .build()
     }
 
     /**

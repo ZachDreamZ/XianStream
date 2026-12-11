@@ -9,8 +9,8 @@ import androidx.media3.exoplayer.ExoPlayer
 
 /**
  * Hardware GPU video fidelity profiles powered by Media3 [Effect] (OpenGL ES 2.0/3.0).
- * Works across Android 8 (API 26) through Android 16 (API 36) to lift low-bitrate 360p/480p
- * compression haze and restore crisp ink outlines & vibrant donghua colors without CPU overhead.
+ * Combines 5-tap CAS Contrast-Adaptive Sharpening with micro-contrast & HSL tuning to lift
+ * low-bitrate 360p/480p compression haze and restore crisp donghua lineart without CPU load.
  */
 enum class FidelityPreset(val label: String, val badge: String) {
     ORIGINAL("Original", "Orig"),
@@ -35,13 +35,15 @@ object DonghuaFidelityEnhancer {
     fun buildEffects(preset: FidelityPreset): List<Effect> = when (preset) {
         FidelityPreset.ORIGINAL -> emptyList()
         FidelityPreset.CRISP_360P -> listOf(
-            Contrast(0.10f),
+            CasSharpenEffect(sharpness = 0.55f),
+            Contrast(0.08f),
             HslAdjustment.Builder()
                 .adjustSaturation(8f)
                 .build(),
         )
         FidelityPreset.CINEMA_VIVID -> listOf(
-            Contrast(0.16f),
+            CasSharpenEffect(sharpness = 0.35f),
+            Contrast(0.14f),
             HslAdjustment.Builder()
                 .adjustSaturation(16f)
                 .adjustLightness(2f)

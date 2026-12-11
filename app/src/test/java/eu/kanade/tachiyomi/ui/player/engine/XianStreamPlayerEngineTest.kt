@@ -190,4 +190,29 @@ class XianStreamPlayerEngineTest {
         OfflineDownloadTask.computeEtaSeconds(100_000_000L, 100_000_000L, 5_000_000L) shouldBe 0L
         OfflineDownloadTask.computeEtaSeconds(0L, 100_000_000L, 0L) shouldBe -1L
     }
+
+    @Test
+    fun `GPU CAS sharpening effect and embedded OP ED chapter marker parser work deterministically`() {
+        CasSharpenEffect(1.8f).clampedSharpness shouldBe 1.0f
+        CasSharpenEffect(-0.5f).clampedSharpness shouldBe 0.0f
+        DonghuaFidelityEnhancer.buildEffects(FidelityPreset.CRISP_360P).any { it is CasSharpenEffect } shouldBe true
+        DonghuaFidelityEnhancer.buildEffects(FidelityPreset.ORIGINAL).isEmpty() shouldBe true
+
+        val parsed = ChapterMarkerSkipParser.parseNamedChapters(
+            listOf(
+                NamedChapterMarker("Prologue", 0L, 20_000L),
+                NamedChapterMarker("片头 Opening", 20_000L, 105_000L),
+                NamedChapterMarker("Main Battle", 105_000L, 1_320_000L),
+                NamedChapterMarker("Ending Credits", 1_320_000L, 1_410_000L),
+            ),
+        )
+        parsed.opWindow shouldBe LearnedOpWindow(startMs = 20_000L, skipSeconds = 85)
+        parsed.edStartMs shouldBe 1_320_000L
+
+        // Invalid or too-short chapter ranges are ignored safely
+        val empty = ChapterMarkerSkipParser.parseNamedChapters(
+            listOf(NamedChapterMarker("OP", 50_000L, 55_000L)),
+        )
+        empty.opWindow shouldBe null
+    }
 }

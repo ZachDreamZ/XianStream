@@ -163,6 +163,7 @@ class IdmOfflineVideoDownloader(
             status = OfflineDownloadStatus.QUEUED,
         )
         updateTask(initialTask)
+        OfflineDownloadService.start(context)
 
         val job = scope.launch {
             episodeQueueSemaphore.withPermit {

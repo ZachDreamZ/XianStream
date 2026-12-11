@@ -85,6 +85,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Metadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -97,10 +98,12 @@ import androidx.media3.ui.SubtitleView
 import eu.kanade.presentation.theme.TachiyomiTheme
 import eu.kanade.tachiyomi.source.model.Video
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
+import eu.kanade.tachiyomi.ui.player.engine.ChapterMarkerSkipParser
 import eu.kanade.tachiyomi.ui.player.engine.DonghuaFidelityEnhancer
 import eu.kanade.tachiyomi.ui.player.engine.FidelityPreset
 import eu.kanade.tachiyomi.ui.player.engine.HlsSegmentPrefetcher
 import eu.kanade.tachiyomi.ui.player.engine.IdmStreamTelemetry
+import eu.kanade.tachiyomi.ui.player.engine.LearnedOpWindow
 import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadStatus
 import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadTask
 import eu.kanade.tachiyomi.ui.player.engine.ResolutionCap
@@ -339,8 +342,10 @@ class DonghuaPlayerActivity : BaseActivity() {
         var fidelityPreset by remember {
             mutableStateOf(FidelityPreset.fromOrdinalSafe(videoPrefs.videoFidelityPreset.get()))
         }
-        val learnedOpWindow = remember(state.donghua?.id, opSkippedForEpisode) {
+        var detectedChapterOp by remember(state.activeVideo) { mutableStateOf<LearnedOpWindow?>(null) }
+        val learnedOpWindow = remember(state.donghua?.id, opSkippedForEpisode, detectedChapterOp) {
             SmartSkipController.getLearnedSeriesOp(this@DonghuaPlayerActivity, state.donghua?.id)
+                ?: detectedChapterOp
         }
 
         val activeHeadersRef = remember { AtomicReference<Headers?>(null) }
@@ -369,6 +374,13 @@ class DonghuaPlayerActivity : BaseActivity() {
 
                 override fun onVideoSizeChanged(videoSize: VideoSize) {
                     videoFormatBadge = TrackSelectorHelper.formatVideoBadge(player.videoFormat)
+                }
+
+                override fun onMetadata(metadata: Metadata) {
+                    val detected = ChapterMarkerSkipParser.extractFromMetadata(metadata)
+                    if (detected.opWindow != null && detectedChapterOp == null) {
+                        detectedChapterOp = detected.opWindow
+                    }
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
@@ -1167,6 +1179,62 @@ class DonghuaPlayerActivity : BaseActivity() {
                                         showQualitySheet = false
                                     },
                                 )
+                            }
+                        }
+                        val audioTracks = TrackSelectorHelper.listMediaTracks(player, C.TRACK_TYPE_AUDIO)
+                        if (audioTracks.size > 1) {
+                            Text(
+                                text = "AUDIO TRACK",
+                                color = Color(0xFF8FA8A2),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                audioTracks.take(4).forEach { track ->
+                                    JadeCinemaPill(
+                                        label = track.label.take(12).uppercase(),
+                                        accent = if (track.isSelected) PillAccent.JADE else PillAccent.NEUTRAL,
+                                        onClick = {
+                                            TrackSelectorHelper.selectMediaTrack(player, track)
+                                            gestureBanner = "AUDIO: ${track.label.uppercase()}"
+                                            showQualitySheet = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        val subTracks = TrackSelectorHelper.listMediaTracks(player, C.TRACK_TYPE_TEXT)
+                        if (subTracks.isNotEmpty()) {
+                            Text(
+                                text = "SUBTITLES",
+                                color = Color(0xFF8FA8A2),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                JadeCinemaPill(
+                                    label = "OFF",
+                                    accent = if (!subtitlesEnabled) PillAccent.GOLD else PillAccent.NEUTRAL,
+                                    onClick = {
+                                        subtitlesEnabled = false
+                                        gestureBanner = "SUBTITLES: OFF"
+                                        showQualitySheet = false
+                                    },
+                                )
+                                subTracks.take(3).forEach { track ->
+                                    JadeCinemaPill(
+                                        label = track.label.take(10).uppercase(),
+                                        accent = if (subtitlesEnabled && track.isSelected) {
+                                            PillAccent.JADE
+                                        } else {
+                                            PillAccent.NEUTRAL
+                                        },
+                                        onClick = {
+                                            subtitlesEnabled = true
+                                            TrackSelectorHelper.selectMediaTrack(player, track)
+                                            gestureBanner = "SUB: ${track.label.uppercase()}"
+                                            showQualitySheet = false
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
