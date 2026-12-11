@@ -644,6 +644,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                                 showEpisodeDrawer -> showEpisodeDrawer = false
                                 showCinemaSettings -> showCinemaSettings = false
                                 showQualitySheet -> showQualitySheet = false
+                                showDiagnosticsSheet -> showDiagnosticsSheet = false
                                 else -> controlsVisible = !controlsVisible
                             }
                         },
@@ -1013,6 +1014,115 @@ class DonghuaPlayerActivity : BaseActivity() {
                 }
             }
 
+            // Full Interactive HUD Overlay (hidden when locked)
+            AnimatedVisibility(
+                visible = controlsVisible && !isLocked && state.errorMessage == null &&
+                    !showEpisodeDrawer && !showCinemaSettings && !showQualitySheet,
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) {
+                PlayerControlsOverlay(
+                    donghuaTitle = state.donghua?.title.orEmpty(),
+                    episodeTitle = state.currentEpisode?.name.orEmpty(),
+                    isPlaying = isPlaying,
+                    isPlayingOffline = state.isPlayingOffline,
+                    downloadTask = currentDownloadTask,
+                    currentPositionMs = if (isScrubbing) scrubPositionMs.toLong() else currentPositionMs,
+                    bufferedAheadSeconds = bufferedAheadSeconds,
+                    durationMs = durationMs,
+                    playbackSpeed = state.playbackSpeed,
+                    videos = state.videos,
+                    selectedVideoIndex = state.selectedVideoIndex,
+                    hasPreviousEpisode = state.hasPreviousEpisode,
+                    hasNextEpisode = state.hasNextEpisode,
+                    showTelemetry = showTelemetry,
+                    losslessLocked = streamQualityMode == StreamQualityMode.CINEMA_HIFI,
+                    skipIntroSec = skipIntroSecState,
+                    subtitlesEnabled = subtitlesEnabled,
+                    audioBoostEnabled = audioBoostEnabled,
+                    resizeLabel = currentResizeMode.second,
+                    videoFormatBadge = videoFormatBadge,
+                    fidelityBadge = if (fidelityPreset != FidelityPreset.ORIGINAL) fidelityPreset.badge else null,
+                    telemetry = telemetry,
+                    onBack = onBack,
+                    onEnterPiP = onEnterPiP,
+                    onLockScreen = {
+                        isLocked = true
+                        controlsVisible = true
+                    },
+                    onOpenEpisodeDrawer = { showEpisodeDrawer = true },
+                    onToggleSubtitles = {
+                        subtitlesEnabled = !subtitlesEnabled
+                        gestureBanner = if (subtitlesEnabled) "CC Subtitles On" else "CC Subtitles Off"
+                    },
+                    onToggleAudioBoost = {
+                        audioBoostEnabled = !audioBoostEnabled
+                        gestureBanner = if (audioBoostEnabled) "🔊 200% Boost On" else "🔊 Boost Off"
+                    },
+                    onCycleResizeMode = {
+                        resizeModeIndex = (resizeModeIndex + 1) % RESIZE_MODES.size
+                        gestureBanner = "Aspect: ${RESIZE_MODES[resizeModeIndex].second}"
+                    },
+                    onDownloadOffline = onDownloadOffline,
+                    onPauseOfflineDownload = onPauseOfflineDownload,
+                    onTogglePlayPause = {
+                        if (player.isPlaying) player.pause() else player.play()
+                    },
+                    onSeekBackward = {
+                        player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
+                    },
+                    onSeekForward = {
+                        player.seekTo((player.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L)))
+                    },
+                    onStepFrame = { forward ->
+                        val fps = player.videoFormat?.frameRate ?: 0f
+                        val target = PlaybackLoopController.stepPositionMs(
+                            currentPosMs = player.currentPosition,
+                            durationMs = durationMs,
+                            frameRateHz = fps,
+                            forward = forward,
+                        )
+                        VideoOptimizationEngine.seekExact(player, target)
+                        currentPositionMs = target
+                        gestureBanner = if (forward) "+1 Frame" else "-1 Frame"
+                    },
+                    onTelemetryClick = {
+                        showDiagnosticsSheet = !showDiagnosticsSheet
+                        if (showDiagnosticsSheet) {
+                            showCinemaSettings = false
+                            showQualitySheet = false
+                        }
+                    },
+                    onSkipIntro = {
+                        opSkippedForEpisode = true
+                        val startPos = player.currentPosition
+                        undoSkipPositionMs = startPos
+                        SmartSkipController.recordSeriesOp(
+                            context = this@DonghuaPlayerActivity,
+                            mangaId = state.donghua?.id,
+                            startMs = startPos,
+                            skipSeconds = skipIntroSecState,
+                        )
+                        player.seekTo(
+                            (startPos + skipIntroSecState * 1000L).coerceAtMost(durationMs.coerceAtLeast(0L)),
+                        )
+                        gestureBanner = "SKIPPED OP +${skipIntroSecState}s · LEARNED"
+                    },
+                    onScrub = { value ->
+                        isScrubbing = true
+                        scrubPositionMs = value
+                    },
+                    onScrubFinished = {
+                        player.seekTo(scrubPositionMs.toLong())
+                        isScrubbing = false
+                    },
+                    onPreviousEpisode = onPreviousEpisode,
+                    onNextEpisode = onNextEpisode,
+                    onSelectQuality = onSelectQuality,
+                    onSelectSpeed = onSelectSpeed,
+                )
+            }
+
             CinemaSettingsSheet(
                 visible = showCinemaSettings && !isLocked,
                 skipIntroSecState = skipIntroSecState,
@@ -1053,11 +1163,12 @@ class DonghuaPlayerActivity : BaseActivity() {
                 onSelectFidelity = { preset ->
                     fidelityPreset = preset
                     videoPrefs.videoFidelityPreset.set(preset.ordinal)
-                    val ok = DonghuaFidelityEnhancer.apply(player, preset)
-                    gestureBanner = if (ok) {
-                        "✨ Fidelity: ${preset.label}"
-                    } else {
-                        "✨ Fidelity unsupported on this GPU"
+                    val res = ThermalCasGuard.resolveEffectivePreset(preset, thermalStatus, powerSaveActive)
+                    val ok = DonghuaFidelityEnhancer.apply(player, res.effectivePreset)
+                    gestureBanner = when {
+                        !ok -> "✨ Fidelity unsupported on this GPU"
+                        res.throttled && res.reason != null -> "🌡️ ${res.reason}: CAS → ${res.effectivePreset.badge}"
+                        else -> "✨ Fidelity: ${preset.label}"
                     }
                 },
                 onSelectAudioPreset = { preset ->
@@ -1209,114 +1320,6 @@ class DonghuaPlayerActivity : BaseActivity() {
                         }
                     }
                 }
-            }
-
-            // Full Interactive HUD Overlay (hidden when locked)
-            AnimatedVisibility(
-                visible = controlsVisible && !isLocked && state.errorMessage == null && !showEpisodeDrawer,
-                enter = fadeIn(),
-                exit = fadeOut(),
-            ) {
-                PlayerControlsOverlay(
-                    donghuaTitle = state.donghua?.title.orEmpty(),
-                    episodeTitle = state.currentEpisode?.name.orEmpty(),
-                    isPlaying = isPlaying,
-                    isPlayingOffline = state.isPlayingOffline,
-                    downloadTask = currentDownloadTask,
-                    currentPositionMs = if (isScrubbing) scrubPositionMs.toLong() else currentPositionMs,
-                    bufferedAheadSeconds = bufferedAheadSeconds,
-                    durationMs = durationMs,
-                    playbackSpeed = state.playbackSpeed,
-                    videos = state.videos,
-                    selectedVideoIndex = state.selectedVideoIndex,
-                    hasPreviousEpisode = state.hasPreviousEpisode,
-                    hasNextEpisode = state.hasNextEpisode,
-                    showTelemetry = showTelemetry,
-                    losslessLocked = streamQualityMode == StreamQualityMode.CINEMA_HIFI,
-                    skipIntroSec = skipIntroSecState,
-                    subtitlesEnabled = subtitlesEnabled,
-                    audioBoostEnabled = audioBoostEnabled,
-                    resizeLabel = currentResizeMode.second,
-                    videoFormatBadge = videoFormatBadge,
-                    fidelityBadge = if (fidelityPreset != FidelityPreset.ORIGINAL) fidelityPreset.badge else null,
-                    telemetry = telemetry,
-                    onBack = onBack,
-                    onEnterPiP = onEnterPiP,
-                    onLockScreen = {
-                        isLocked = true
-                        controlsVisible = true
-                    },
-                    onOpenEpisodeDrawer = { showEpisodeDrawer = true },
-                    onToggleSubtitles = {
-                        subtitlesEnabled = !subtitlesEnabled
-                        gestureBanner = if (subtitlesEnabled) "CC Subtitles On" else "CC Subtitles Off"
-                    },
-                    onToggleAudioBoost = {
-                        audioBoostEnabled = !audioBoostEnabled
-                        gestureBanner = if (audioBoostEnabled) "🔊 200% Boost On" else "🔊 Boost Off"
-                    },
-                    onCycleResizeMode = {
-                        resizeModeIndex = (resizeModeIndex + 1) % RESIZE_MODES.size
-                        gestureBanner = "Aspect: ${RESIZE_MODES[resizeModeIndex].second}"
-                    },
-                    onDownloadOffline = onDownloadOffline,
-                    onPauseOfflineDownload = onPauseOfflineDownload,
-                    onTogglePlayPause = {
-                        if (player.isPlaying) player.pause() else player.play()
-                    },
-                    onSeekBackward = {
-                        player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
-                    },
-                    onSeekForward = {
-                        player.seekTo((player.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L)))
-                    },
-                    onStepFrame = { forward ->
-                        val fps = player.videoFormat?.frameRate ?: 0f
-                        val target = PlaybackLoopController.stepPositionMs(
-                            currentPosMs = player.currentPosition,
-                            durationMs = durationMs,
-                            frameRateHz = fps,
-                            forward = forward,
-                        )
-                        VideoOptimizationEngine.seekExact(player, target)
-                        currentPositionMs = target
-                        gestureBanner = if (forward) "+1 Frame" else "-1 Frame"
-                    },
-                    onTelemetryClick = {
-                        showDiagnosticsSheet = !showDiagnosticsSheet
-                        if (showDiagnosticsSheet) {
-                            showCinemaSettings = false
-                            showQualitySheet = false
-                        }
-                    },
-                    onSkipIntro = {
-                        opSkippedForEpisode = true
-                        val startPos = player.currentPosition
-                        undoSkipPositionMs = startPos
-                        SmartSkipController.recordSeriesOp(
-                            context = this@DonghuaPlayerActivity,
-                            mangaId = state.donghua?.id,
-                            startMs = startPos,
-                            skipSeconds = skipIntroSecState,
-                        )
-                        player.seekTo(
-                            (startPos + skipIntroSecState * 1000L).coerceAtMost(durationMs.coerceAtLeast(0L)),
-                        )
-                        gestureBanner = "SKIPPED OP +${skipIntroSecState}s · LEARNED"
-                    },
-                    onScrub = { value ->
-                        isScrubbing = true
-                        scrubPositionMs = value
-                    },
-                    onScrubFinished = {
-                        player.seekTo(scrubPositionMs.toLong())
-                        isScrubbing = false
-                    },
-                    onPreviousEpisode = onPreviousEpisode,
-                    onNextEpisode = onNextEpisode,
-                    onSelectQuality = onSelectQuality,
-                    onSelectSpeed = onSelectSpeed,
-                )
             }
 
             EpisodeQuickSwitcherDrawer(

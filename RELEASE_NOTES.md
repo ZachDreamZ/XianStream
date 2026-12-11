@@ -1,5 +1,14 @@
 # XianStream Release Notes
 
+## v5.4.1 — Device QA Fixes (Cinema Sheet & Up Next)
+
+### Fixed
+- **Cinema Settings & Quality Sheet Seekbar Collision**: Moved `PlayerControlsOverlay` below all modal sheets in Z-order, hid the seekbar/HUD while Cinema Settings or Quality sheets are open, and added `verticalScroll` + system bar insets so the bottom row (`🔁 A-B`, `📸 Frame`, `📊 Stats`) is always tappable on compact landscape screens.
+- **Up Next Same-Series Guard**: Hardened `DonghuaPlayerViewModel` episode list loading and `playEpisodeByOffset` to strictly filter and advance only within `chapter.mangaId == donghua.id`.
+- **Fidelity Preset & Thermal Guard Alignment**: Unified `onSelectFidelity` with `ThermalCasGuard.resolveEffectivePreset` so manual preset changes respect thermal/battery-saver caps without conflicting shader resets.
+
+---
+
 ## v5.4 — Performance, MediaSession & Release Hardening
 
 ### Added
