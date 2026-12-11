@@ -424,6 +424,38 @@ fun ApplicationVariant.buildConfigField(type: String, name: String, value: Provi
 }
 
 androidComponents {
+    val targetAbiProp = providers.gradleProperty("targetAbi").orNull
+    val distProp = providers.gradleProperty("dist").orNull
+    val enableAllVariants = providers.gradleProperty("enableAllVariants")
+        .map { it.equals("true", ignoreCase = true) }
+        .orElse(false)
+        .get()
+    val enableAndroidTests = providers.gradleProperty("enableAndroidTests")
+        .map { it.equals("true", ignoreCase = true) }
+        .orElse(false)
+        .get()
+
+    beforeVariants { variantBuilder ->
+        val bt = variantBuilder.buildType
+        if (!enableAllVariants) {
+            if (targetAbiProp != null && bt != "release") {
+                variantBuilder.enable = false
+            } else if (bt == "benchmark") {
+                variantBuilder.enable = false
+            } else if (bt == "foss" && distProp != "foss") {
+                variantBuilder.enable = false
+            } else if (bt == "nightly" && distProp != "nightly") {
+                variantBuilder.enable = false
+            }
+        }
+        if (!enableAndroidTests) {
+            variantBuilder.enableAndroidTest = false
+        }
+        if (bt == "release") {
+            variantBuilder.enableUnitTest = false
+        }
+    }
+
     onVariants { variant ->
         val isUnstableBuild = variant.buildType == "debug" || variant.buildType == "nightly"
         val buildTime = latestCommitTime

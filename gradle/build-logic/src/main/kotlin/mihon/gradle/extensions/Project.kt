@@ -25,6 +25,7 @@ internal fun Project.android(block: CommonExtension.() -> Unit) {
 fun Project.configureTest() {
     tasks.withType<Test> {
         useJUnitPlatform()
+        maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
         testLogging {
             events(TestLogEvent.PASSED, TestLogEvent.SKIPPED, TestLogEvent.FAILED)
         }
