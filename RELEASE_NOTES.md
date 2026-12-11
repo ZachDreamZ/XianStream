@@ -9,7 +9,7 @@
 
 ### Improved
 - **Hybrid Seek Precision (`VideoOptimizationEngine.seekExact`)**: Timeline scrubbing and ±10s skips stay instant via `SeekParameters.CLOSEST_SYNC`, while `-1f`/`+1f` Frame Step and A-B Scene Loop dynamically queue `SeekParameters.EXACT` for true frame-accurate seeking.
-- **Hardware-First Decoding & Dynamic Scheduling**: Switched `DefaultRenderersFactory` to `EXTENSION_RENDERER_MODE_ON` (preferring hardware `MediaCodec` before software fallback) and enabled Media3 dynamic playback scheduling (`experimentalSetDynamicSchedulingEnabled`) to reduce CPU wakeups, heat, and battery drain.
+- **Hardware-First Decoding**: Switched `DefaultRenderersFactory` to `EXTENSION_RENDERER_MODE_ON` so hardware `MediaCodec` decoders are prioritized ahead of software extensions, reducing CPU load, heat, and battery drain.
 - **Standard Public Extension Protocol**: Defaulted extension installation to Android `PackageInstaller` (`LEGACY` fallback on MIUI) with least-privilege `<queries>` visibility for all 8 signed XianStream extensions.
 - **Faster CI Builds**: Cut release APK build time by ~44% via fast R8 tree-shaking, 8 GB ParallelGC Gradle daemon, 4-worker R8, variant pruning, scoped JitPack repo, and parallel JUnit 5 forks.
 

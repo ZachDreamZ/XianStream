@@ -26,7 +26,7 @@ import okhttp3.Headers
  * - Zero-Buffer [DefaultLoadControl] (60s–240s buffer, 128 MB RAM budget, 1.0s fast start)
  * - Lossless Quality Lock [DefaultTrackSelector] (disables ABR resolution drops on slow links)
  * - Hardware async MediaCodec [DefaultRenderersFactory] (zero-copy 10-bit HDR passthrough)
- * - Instant keyframe seeking ([SeekParameters.CLOSEST_SYNC]) with [seekExact] for frame step / A-B loop
+ * - Instant keyframe seeking ([SeekParameters.CLOSEST_SYNC])
  * - High-performance Wi-Fi WakeLock ([C.WAKE_MODE_NETWORK]) so OS power-saving never throttles IDM sockets
  * - Automatic Audio Focus & Bluetooth Becoming-Noisy pause handling
  */
@@ -119,7 +119,6 @@ object VideoOptimizationEngine {
             .setSeekParameters(SeekParameters.CLOSEST_SYNC)
             .setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
             .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
-            .experimentalSetDynamicSchedulingEnabled(true)
             .build()
             .apply {
                 playWhenReady = true
