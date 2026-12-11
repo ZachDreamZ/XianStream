@@ -16,6 +16,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -443,7 +444,7 @@ class IdmOfflineVideoDownloader(
         mergedFile
     }
 
-    private fun downloadSingleStream(
+    private suspend fun downloadSingleStream(
         episodeId: Long,
         donghuaTitle: String,
         episodeName: String,
@@ -454,37 +455,50 @@ class IdmOfflineVideoDownloader(
     ): File {
         val reqBuilder = Request.Builder().url(url)
         headers?.forEach { (k, v) -> reqBuilder.header(k, v) }
-        cacheManager.videoOkHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            val total = resp.body.contentLength().coerceAtLeast(0L)
-            var downloaded = 0L
-            var lastReportMs = 0L
-            val buffer = ByteArray(64 * 1024)
-            partFile.outputStream().use { out ->
-                resp.body.byteStream().use { input ->
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        out.write(buffer, 0, read)
-                        downloaded += read
-                        val now = System.currentTimeMillis()
-                        if (now - lastReportMs >= 250L) {
-                            lastReportMs = now
-                            updateTask(
-                                OfflineDownloadTask(
-                                    episodeId = episodeId,
-                                    donghuaTitle = donghuaTitle,
-                                    episodeName = episodeName,
-                                    status = OfflineDownloadStatus.DOWNLOADING,
-                                    downloadedBytes = downloaded,
-                                    totalBytes = total,
-                                    activeConnections = 1,
-                                ),
-                            )
+        val call = cacheManager.videoOkHttpClient.newCall(reqBuilder.build())
+        val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+            if (cause != null) call.cancel()
+        }
+        try {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                val total = resp.body.contentLength().coerceAtLeast(0L)
+                var downloaded = 0L
+                var lastReportMs = 0L
+                val buffer = ByteArray(64 * 1024)
+                partFile.outputStream().use { out ->
+                    resp.body.byteStream().use { input ->
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            out.write(buffer, 0, read)
+                            downloaded += read
+                            val now = System.currentTimeMillis()
+                            if (now - lastReportMs >= 250L) {
+                                lastReportMs = now
+                                updateTask(
+                                    OfflineDownloadTask(
+                                        episodeId = episodeId,
+                                        donghuaTitle = donghuaTitle,
+                                        episodeName = episodeName,
+                                        status = OfflineDownloadStatus.DOWNLOADING,
+                                        downloadedBytes = downloaded,
+                                        totalBytes = total,
+                                        activeConnections = 1,
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
             }
+            currentCoroutineContext().ensureActive()
+        } catch (t: Throwable) {
+            runCatching { partFile.delete() }
+            throw t
+        } finally {
+            cancelHandle.dispose()
         }
         if (finalFile.exists()) finalFile.delete()
         if (!partFile.renameTo(finalFile)) {

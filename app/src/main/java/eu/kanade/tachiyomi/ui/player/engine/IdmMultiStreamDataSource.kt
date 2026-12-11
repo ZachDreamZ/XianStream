@@ -258,21 +258,35 @@ class IdmMultiStreamDataSource(
         // Primary stalled beyond adaptive P90 threshold — fire hedged race on fresh socket
         val chunkStart = chunkIndex * chunkSizeBytes
         val chunkEnd = min(chunkStart + chunkSizeBytes - 1, totalLength - 1)
-        val hedgeJob = localScope.async {
-            fetchRangeWithRetry(chunkStart, chunkEnd)
-        }
+        val primaryWrapped = localScope.async { runCatching { primary.await() } }
+        val hedgeWrapped = localScope.async { runCatching { fetchRangeWithRetry(chunkStart, chunkEnd) } }
 
-        return select {
-            primary.onAwait { bytes ->
-                hedgeJob.cancel()
-                bytes
-            }
-            hedgeJob.onAwait { bytes ->
+        val first = select<Pair<Boolean, Result<ByteArray>>> {
+            primaryWrapped.onAwait { false to it }
+            hedgeWrapped.onAwait { true to it }
+        }
+        val (fromHedge, firstResult) = first
+        if (firstResult.isSuccess) {
+            val bytes = firstResult.getOrThrow()
+            if (fromHedge) {
                 hedgedSaveCount.incrementAndGet()
                 primary.complete(bytes)
-                bytes
+                chunkJobs.remove(chunkIndex)?.cancel()
+                primaryWrapped.cancel()
+            } else {
+                hedgeWrapped.cancel()
             }
+            return bytes
         }
+        // First branch failed — allow surviving branch to finish before failing
+        val fallbackResult = if (fromHedge) primaryWrapped.await() else hedgeWrapped.await()
+        val bytes = fallbackResult.getOrThrow()
+        if (!fromHedge) {
+            hedgedSaveCount.incrementAndGet()
+            primary.complete(bytes)
+            chunkJobs.remove(chunkIndex)?.cancel()
+        }
+        return bytes
     }
 
     private fun openFallback(dataSpec: DataSpec): Long {
@@ -310,8 +324,19 @@ class IdmMultiStreamDataSource(
         val chunkStart = chunkIndex * chunkSizeBytes
         val chunkEnd = min(chunkStart + chunkSizeBytes - 1, totalLength - 1)
 
-        val job = scope?.launch {
-            val sem = workerSemaphore ?: return@launch
+        val activeScope = scope
+        if (activeScope == null) {
+            chunkMap.remove(chunkIndex)
+            deferred.completeExceptionally(IOException("IDM DataSource closed before chunk $chunkIndex launch"))
+            return deferred
+        }
+
+        val job = activeScope.launch {
+            val sem = workerSemaphore ?: run {
+                chunkMap.remove(chunkIndex)
+                deferred.completeExceptionally(IOException("IDM worker semaphore unavailable"))
+                return@launch
+            }
             try {
                 val bytes = if (highPriority) {
                     fetchRangeWithRetry(chunkStart, chunkEnd)
@@ -332,9 +357,7 @@ class IdmMultiStreamDataSource(
                 chunkJobs.remove(chunkIndex)
             }
         }
-        if (job != null) {
-            chunkJobs[chunkIndex] = job
-        }
+        chunkJobs[chunkIndex] = job
         return deferred
     }
 
