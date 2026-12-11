@@ -98,11 +98,13 @@ import eu.kanade.tachiyomi.ui.player.engine.IdmStreamTelemetry
 import eu.kanade.tachiyomi.ui.player.engine.LearnedOpWindow
 import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadTask
 import eu.kanade.tachiyomi.ui.player.engine.PlaybackLoopController
+import eu.kanade.tachiyomi.ui.player.engine.PlayerMediaSessionController
 import eu.kanade.tachiyomi.ui.player.engine.ResolutionCap
 import eu.kanade.tachiyomi.ui.player.engine.SleepTimerPreset
 import eu.kanade.tachiyomi.ui.player.engine.SmartSkipController
 import eu.kanade.tachiyomi.ui.player.engine.StreamDiagnosticsHelper
 import eu.kanade.tachiyomi.ui.player.engine.StreamQualityMode
+import eu.kanade.tachiyomi.ui.player.engine.ThermalCasGuard
 import eu.kanade.tachiyomi.ui.player.engine.TrackSelectorHelper
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationEngine
 import kotlinx.coroutines.delay
@@ -120,6 +122,8 @@ class DonghuaPlayerActivity : BaseActivity() {
     private var exoPlayer: ExoPlayer? = null
     private var hlsPrefetcher: HlsSegmentPrefetcher? = null
     private val cinemaAudioEngine = CinemaAudioEngine()
+    private val mediaSessionController = PlayerMediaSessionController()
+    private var thermalCasGuard: ThermalCasGuard? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -183,6 +187,9 @@ class DonghuaPlayerActivity : BaseActivity() {
         restoreOrientationAndSystemBars(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
         persistCurrentProgress()
         cinemaAudioEngine.release()
+        mediaSessionController.release()
+        thermalCasGuard?.release()
+        thermalCasGuard = null
         hlsPrefetcher?.release()
         hlsPrefetcher = null
         exoPlayer?.release()
@@ -327,6 +334,8 @@ class DonghuaPlayerActivity : BaseActivity() {
         var fidelityPreset by remember {
             mutableStateOf(FidelityPreset.fromOrdinalSafe(videoPrefs.videoFidelityPreset.get()))
         }
+        var thermalStatus by remember { mutableIntStateOf(0) }
+        var powerSaveActive by remember { mutableStateOf(false) }
         var audioPreset by remember {
             mutableStateOf(CinemaAudioPreset.fromOrdinalSafe(videoPrefs.cinemaAudioPreset.get()))
         }
@@ -361,6 +370,14 @@ class DonghuaPlayerActivity : BaseActivity() {
 
         DisposableEffect(player) {
             onPlayerCreated(player)
+            mediaSessionController.attach(this@DonghuaPlayerActivity, player)
+            val casGuard = ThermalCasGuard(this@DonghuaPlayerActivity).also { guard ->
+                guard.start { status, powerSave ->
+                    thermalStatus = status
+                    powerSaveActive = powerSave
+                }
+            }
+            thermalCasGuard = casGuard
             val listener = object : Player.Listener {
                 override fun onIsPlayingChanged(playing: Boolean) {
                     isPlaying = playing
@@ -411,12 +428,29 @@ class DonghuaPlayerActivity : BaseActivity() {
                 player.removeListener(listener)
                 player.removeAnalyticsListener(analyticsListener)
                 cinemaAudioEngine.release()
+                mediaSessionController.release()
+                casGuard.release()
+                if (thermalCasGuard === casGuard) {
+                    thermalCasGuard = null
+                }
                 hlsPrefetcher?.release()
                 hlsPrefetcher = null
                 if (exoPlayer === player) {
                     exoPlayer = null
                 }
                 player.release()
+            }
+        }
+
+        LaunchedEffect(player, fidelityPreset, thermalStatus, powerSaveActive) {
+            val resolution = ThermalCasGuard.resolveEffectivePreset(
+                requested = fidelityPreset,
+                thermalStatus = thermalStatus,
+                isPowerSaveMode = powerSaveActive,
+            )
+            DonghuaFidelityEnhancer.apply(player, resolution.effectivePreset)
+            if (resolution.throttled && resolution.reason != null) {
+                gestureBanner = "🌡️ ${resolution.reason}: CAS → ${resolution.effectivePreset.badge}"
             }
         }
 
@@ -564,7 +598,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                         currentPositionMs,
                     )
                     if (loopTarget != null) {
-                        player.seekTo(loopTarget)
+                        VideoOptimizationEngine.seekExact(player, loopTarget)
                         currentPositionMs = loopTarget
                     }
                     if (durationMs > 0L && currentPositionMs >= (durationMs * 0.65).toLong()) {
@@ -1244,7 +1278,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                             frameRateHz = fps,
                             forward = forward,
                         )
-                        player.seekTo(target)
+                        VideoOptimizationEngine.seekExact(player, target)
                         currentPositionMs = target
                         gestureBanner = if (forward) "+1 Frame" else "-1 Frame"
                     },
