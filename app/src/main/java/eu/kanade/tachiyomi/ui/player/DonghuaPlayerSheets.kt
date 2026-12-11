@@ -85,7 +85,7 @@ internal fun BoxScope.CinemaSettingsSheet(
             .align(Alignment.CenterEnd)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(vertical = 12.dp, end = 20.dp),
+            .padding(top = 12.dp, end = 20.dp, bottom = 12.dp),
     ) {
         Surface(
             shape = RoundedCornerShape(18.dp),
@@ -356,7 +356,7 @@ internal fun BoxScope.QualityResolutionSheet(
             .align(Alignment.CenterEnd)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(vertical = 12.dp, end = 20.dp),
+            .padding(top = 12.dp, end = 20.dp, bottom = 12.dp),
     ) {
         Surface(
             shape = RoundedCornerShape(18.dp),
