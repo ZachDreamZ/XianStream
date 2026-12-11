@@ -1,15 +1,19 @@
 package eu.kanade.tachiyomi.ui.player
 
 import android.app.PictureInPictureParams
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.media.AudioManager
 import android.media.MediaMetadataRetriever
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -71,6 +75,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -102,8 +107,11 @@ import eu.kanade.tachiyomi.ui.player.engine.AbLoopState
 import eu.kanade.tachiyomi.ui.player.engine.ChapterMarkerSkipParser
 import eu.kanade.tachiyomi.ui.player.engine.CinemaAudioEngine
 import eu.kanade.tachiyomi.ui.player.engine.CinemaAudioPreset
+import eu.kanade.tachiyomi.ui.player.engine.CinemaColorPreset
 import eu.kanade.tachiyomi.ui.player.engine.DonghuaFidelityEnhancer
 import eu.kanade.tachiyomi.ui.player.engine.DragGestureAxis
+import eu.kanade.tachiyomi.ui.player.engine.DualSubtitleController
+import eu.kanade.tachiyomi.ui.player.engine.DualSubtitleCue
 import eu.kanade.tachiyomi.ui.player.engine.FidelityPreset
 import eu.kanade.tachiyomi.ui.player.engine.FpsPreferenceMode
 import eu.kanade.tachiyomi.ui.player.engine.FrameCaptureHelper
@@ -114,6 +122,7 @@ import eu.kanade.tachiyomi.ui.player.engine.LocalCastProxyServer
 import eu.kanade.tachiyomi.ui.player.engine.MirrorFailoverController
 import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadTask
 import eu.kanade.tachiyomi.ui.player.engine.PlaybackLoopController
+import eu.kanade.tachiyomi.ui.player.engine.PlaybackResilienceController
 import eu.kanade.tachiyomi.ui.player.engine.PlayerGestureHelper
 import eu.kanade.tachiyomi.ui.player.engine.PlayerMediaSessionController
 import eu.kanade.tachiyomi.ui.player.engine.ResolutionCap
@@ -132,6 +141,7 @@ import eu.kanade.tachiyomi.ui.player.engine.WarmFilterPreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mihon.app.di.appGraph
 import okhttp3.Headers
@@ -139,6 +149,7 @@ import tachiyomi.domain.chapter.model.Chapter
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 class DonghuaPlayerActivity : BaseActivity() {
@@ -150,6 +161,7 @@ class DonghuaPlayerActivity : BaseActivity() {
     private val mediaSessionController = PlayerMediaSessionController()
     private var thermalCasGuard: ThermalCasGuard? = null
     private var castProxyServer: LocalCastProxyServer? = null
+    private var backgroundAudioEnabled: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -220,8 +232,8 @@ class DonghuaPlayerActivity : BaseActivity() {
 
     override fun onPause() {
         super.onPause()
-        if (!isInPictureInPictureMode) {
-            persistCurrentProgress()
+        persistCurrentProgress()
+        if (PlaybackResilienceController.shouldPauseOnBackground(isInPictureInPictureMode, backgroundAudioEnabled)) {
             exoPlayer?.pause()
         }
     }
@@ -459,7 +471,16 @@ class DonghuaPlayerActivity : BaseActivity() {
         var fidelityPreset by remember {
             mutableStateOf(FidelityPreset.fromOrdinalSafe(videoPrefs.videoFidelityPreset.get()))
         }
-        var lastAppliedEffectivePreset by remember { mutableStateOf(FidelityPreset.ORIGINAL) }
+        var cinemaColorPreset by remember {
+            mutableStateOf(CinemaColorPreset.fromOrdinalSafe(videoPrefs.cinemaColorPreset.get()))
+        }
+        var lastAppliedEffectKey by remember { mutableStateOf("ORIG:STD") }
+        var dualSubCues by remember(episodeKey) { mutableStateOf<List<DualSubtitleCue>>(emptyList()) }
+        var bgAudioState by remember { mutableStateOf(backgroundAudioEnabled) }
+        var customSeriesOp by remember(state.donghua?.id) { mutableStateOf<LearnedOpWindow?>(null) }
+        var customSeriesEdStartMs by remember(state.donghua?.id) { mutableStateOf<Long?>(null) }
+        val hadNetworkErrorRef = remember { AtomicBoolean(false) }
+        val lastReconnectAttemptRef = remember { AtomicLong(0L) }
         var thermalStatus by remember { mutableIntStateOf(0) }
         var powerSaveActive by remember { mutableStateOf(false) }
         var audioPreset by remember {
@@ -473,10 +494,12 @@ class DonghuaPlayerActivity : BaseActivity() {
         val playerViewRef = remember { AtomicReference<WeakReference<PlayerView>?>(null) }
         var detectedChapterOp by remember(episodeKey) { mutableStateOf<LearnedOpWindow?>(null) }
         var detectedChapterEdStartMs by remember(episodeKey) { mutableStateOf<Long?>(null) }
-        val learnedOpWindow = remember(state.donghua?.id, opSkippedForEpisode, detectedChapterOp) {
-            SmartSkipController.getLearnedSeriesOp(this@DonghuaPlayerActivity, state.donghua?.id)
+        val learnedOpWindow = remember(state.donghua?.id, opSkippedForEpisode, detectedChapterOp, customSeriesOp) {
+            customSeriesOp
+                ?: SmartSkipController.getLearnedSeriesOp(this@DonghuaPlayerActivity, state.donghua?.id)
                 ?: detectedChapterOp
         }
+        val effectiveEdStartMs = customSeriesEdStartMs ?: detectedChapterEdStartMs
 
         val activeHeadersRef = remember { AtomicReference<Headers?>(null) }
 
@@ -502,6 +525,23 @@ class DonghuaPlayerActivity : BaseActivity() {
             extraSubtitles = extraSubtitles + SubtitleTrack(url = uri.toString(), lang = label)
             subtitlesEnabled = true
             gestureBanner = GestureToast(null, "Loaded Sub: $label")
+        }
+
+        val pickDualSubtitle = rememberLauncherForActivityResult(
+            ActivityResultContracts.OpenDocument(),
+        ) { uri: Uri? ->
+            if (uri == null) return@rememberLauncherForActivityResult
+            lifecycleScope.launch(Dispatchers.IO) {
+                val parsed = DualSubtitleController.loadCuesFromUri(this@DonghuaPlayerActivity, uri)
+                withContext(Dispatchers.Main) {
+                    if (parsed.isNotEmpty()) {
+                        dualSubCues = parsed
+                        gestureBanner = GestureToast(null, "Dual Sub Loaded (${parsed.size} lines)")
+                    } else {
+                        gestureBanner = GestureToast(null, "Unsupported Dual Sub (.srt/.vtt)")
+                    }
+                }
+            }
         }
 
         DisposableEffect(player) {
@@ -541,7 +581,11 @@ class DonghuaPlayerActivity : BaseActivity() {
                             failedMirrorIndices = updatedFailed
                             onSelectQuality(failover.nextIndex, player.currentPosition.coerceAtLeast(0L))
                             gestureBanner = GestureToast(XsIcon.BOLT, "Switched to ${failover.nextQuality}")
+                            return
                         }
+                    }
+                    if (!latestIsPlayingOffline) {
+                        hadNetworkErrorRef.set(true)
                     }
                 }
 
@@ -571,6 +615,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     isBuffering = playbackState == Player.STATE_BUFFERING
                     if (playbackState == Player.STATE_READY) {
+                        hadNetworkErrorRef.set(false)
                         durationMs = player.duration.coerceAtLeast(0L)
                         videoFormatBadge = TrackSelectorHelper.formatVideoBadge(player.videoFormat)
                         applyAudioDsp(player.audioSessionId, latestAudioPreset, latestAudioBoost)
@@ -596,9 +641,45 @@ class DonghuaPlayerActivity : BaseActivity() {
                     droppedFrames += droppedCount
                 }
             }
+            val noisyReceiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && player.isPlaying) {
+                        player.pause()
+                        gestureBanner = GestureToast(XsIcon.HEADPHONES, "Headphones Unplugged · Paused")
+                    }
+                }
+            }
+            runCatching {
+                registerReceiver(noisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+            }
+            val connectivityMgr = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val networkCallback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    val now = System.currentTimeMillis()
+                    val elapsed = now - lastReconnectAttemptRef.get()
+                    if (PlaybackResilienceController.shouldAutoReconnect(
+                            isPlayingOffline = latestIsPlayingOffline,
+                            hadNetworkFailure = hadNetworkErrorRef.get(),
+                            isCurrentlyPlaying = player.isPlaying,
+                            elapsedSinceLastAttemptMs = elapsed,
+                        )
+                    ) {
+                        lastReconnectAttemptRef.set(now)
+                        hadNetworkErrorRef.set(false)
+                        runOnUiThread {
+                            player.prepare()
+                            player.play()
+                            gestureBanner = GestureToast(XsIcon.BOLT, "Network Restored · Resuming")
+                        }
+                    }
+                }
+            }
+            runCatching { connectivityMgr?.registerDefaultNetworkCallback(networkCallback) }
             player.addListener(listener)
             player.addAnalyticsListener(analyticsListener)
             onDispose {
+                runCatching { unregisterReceiver(noisyReceiver) }
+                runCatching { connectivityMgr?.unregisterNetworkCallback(networkCallback) }
                 player.removeListener(listener)
                 player.removeAnalyticsListener(analyticsListener)
                 cinemaAudioEngine.release()
@@ -620,21 +701,30 @@ class DonghuaPlayerActivity : BaseActivity() {
             }
         }
 
-        LaunchedEffect(player, fidelityPreset, thermalStatus, powerSaveActive) {
+        LaunchedEffect(player, fidelityPreset, cinemaColorPreset, thermalStatus, powerSaveActive) {
             val resolution = ThermalCasGuard.resolveEffectivePreset(
                 requested = fidelityPreset,
                 thermalStatus = thermalStatus,
                 isPowerSaveMode = powerSaveActive,
             )
-            if (lastAppliedEffectivePreset != resolution.effectivePreset) {
-                val ok = DonghuaFidelityEnhancer.apply(player, resolution.effectivePreset)
-                lastAppliedEffectivePreset = if (ok) resolution.effectivePreset else FidelityPreset.ORIGINAL
-                if (!ok && resolution.effectivePreset != FidelityPreset.ORIGINAL) {
-                    gestureBanner = GestureToast(XsIcon.SPARKLE, "Fidelity unsupported on this GPU")
+            val effectiveColor = if (resolution.throttled && resolution.effectivePreset == FidelityPreset.ORIGINAL) {
+                CinemaColorPreset.STANDARD
+            } else {
+                cinemaColorPreset
+            }
+            val effectKey = "${resolution.effectivePreset.name}:${effectiveColor.name}"
+            if (lastAppliedEffectKey != effectKey) {
+                val ok = DonghuaFidelityEnhancer.apply(player, resolution.effectivePreset, effectiveColor)
+                lastAppliedEffectKey = if (ok) effectKey else "ORIGINAL:STANDARD"
+                val hasGpuEffect =
+                    resolution.effectivePreset != FidelityPreset.ORIGINAL ||
+                        effectiveColor != CinemaColorPreset.STANDARD
+                if (!ok && hasGpuEffect) {
+                    gestureBanner = GestureToast(XsIcon.SPARKLE, "GPU shader unsupported on this device")
                 } else if (resolution.throttled && resolution.reason != null) {
                     gestureBanner = GestureToast(
                         XsIcon.THERMAL,
-                        "${resolution.reason}: CAS → ${resolution.effectivePreset.badge}",
+                        "${resolution.reason}: GPU → ${resolution.effectivePreset.badge}",
                     )
                 }
             }
@@ -679,6 +769,8 @@ class DonghuaPlayerActivity : BaseActivity() {
             profile.subtitleOffsetMs?.let { savedSubOff ->
                 subtitleOffsetMs = savedSubOff
             }
+            customSeriesOp = profile.toLearnedOpWindow()
+            customSeriesEdStartMs = profile.customEdStartMs
             val hint = profile.preferredQualityHint
             if (!hint.isNullOrBlank() && state.videos.size > 1 && failedMirrorIndices.isEmpty()) {
                 val matchedIdx = state.videos.indexOfFirst { it.quality.equals(hint, ignoreCase = true) }
@@ -1187,6 +1279,34 @@ class DonghuaPlayerActivity : BaseActivity() {
                 )
             }
 
+            // Dual-Language Secondary Subtitle Overlay
+            if (subtitlesEnabled && dualSubCues.isNotEmpty()) {
+                val activeDualLine = DualSubtitleController.findActiveCueText(
+                    cues = dualSubCues,
+                    positionMs = currentPositionMs,
+                    offsetMs = subtitleOffsetMs,
+                )
+                if (!activeDualLine.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xAA09100F),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(top = 14.dp, start = 28.dp, end = 28.dp),
+                    ) {
+                        Text(
+                            text = activeDualLine,
+                            color = if (subtitleGoldState) Color(0xFF5EEAD4) else Color(0xFFE8C06A),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+            }
+
             // Live Horizontal Swipe-to-Scrub Floating Center HUD
             val swipeTarget = gestureSeekPreviewMs
             if (swipeTarget != null && !isLocked) {
@@ -1233,7 +1353,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                         positionMs = currentPositionMs,
                         durationMs = durationMs,
                         hasNextEpisode = state.hasNextEpisode,
-                        detectedEdStartMs = detectedChapterEdStartMs,
+                        detectedEdStartMs = effectiveEdStartMs,
                     )
             AnimatedVisibility(
                 visible = showSkipEd,
@@ -1420,7 +1540,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                     scrubChapterLabel = run {
                         val posMs = scrubPositionMs.toLong()
                         val op = learnedOpWindow
-                        val edStart = detectedChapterEdStartMs
+                        val edStart = effectiveEdStartMs
                             ?: if (durationMs >= 240_000L) (durationMs - 90_000L).coerceAtLeast(0L) else null
                         val nearBookmark = sceneBookmarks.firstOrNull {
                             kotlin.math.abs(it.positionMs - posMs) <= 8_000L
@@ -1467,7 +1587,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                         null
                     },
                     edStartFraction = if (durationMs >= 240_000L) {
-                        val edMs = detectedChapterEdStartMs ?: (durationMs - 90_000L)
+                        val edMs = effectiveEdStartMs ?: (durationMs - 90_000L)
                         (edMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                     } else {
                         null
@@ -1673,6 +1793,9 @@ class DonghuaPlayerActivity : BaseActivity() {
                 fidelityPreset = fidelityPreset,
                 audioPreset = audioPreset,
                 abLoopState = abLoopState,
+                cinemaColorPreset = cinemaColorPreset,
+                dualSubLoaded = dualSubCues.isNotEmpty(),
+                backgroundAudioEnabled = bgAudioState,
                 audioSyncOffsetMs = audioSyncOffsetMs,
                 subtitleOffsetMs = subtitleOffsetMs,
                 showDiagnosticsSheet = showDiagnosticsSheet,
@@ -1855,6 +1978,70 @@ class DonghuaPlayerActivity : BaseActivity() {
                 onLoadExternalSubtitle = {
                     showCinemaSettings = false
                     pickExternalSubtitle.launch(arrayOf("*/*"))
+                },
+                onSelectColorPreset = { preset ->
+                    cinemaColorPreset = preset
+                    videoPrefs.cinemaColorPreset.set(preset.ordinal)
+                    gestureBanner = GestureToast(XsIcon.SPARKLE, "Color: ${preset.label}")
+                },
+                onLoadOrClearDualSub = {
+                    if (dualSubCues.isNotEmpty()) {
+                        dualSubCues = emptyList()
+                        gestureBanner = GestureToast(null, "Dual Sub Cleared")
+                    } else {
+                        showCinemaSettings = false
+                        pickDualSubtitle.launch(arrayOf("*/*"))
+                    }
+                },
+                onMarkOpStart = {
+                    val pos = player.currentPosition.coerceAtLeast(0L)
+                    val updated = SeriesWatchProfileStore.updateProfile(
+                        this@DonghuaPlayerActivity,
+                        state.donghua?.id,
+                    ) {
+                        val fallbackEnd = pos + skipIntroSecState * 1000L
+                        val end = it.customOpEndMs?.takeIf { e -> e > pos + 15_000L } ?: fallbackEnd
+                        it.copy(customOpStartMs = pos, customOpEndMs = end)
+                    }
+                    customSeriesOp = updated?.toLearnedOpWindow()
+                    gestureBanner = GestureToast(XsIcon.FORWARD, "OP Start: ${formatTime(pos)}")
+                },
+                onMarkOpEnd = {
+                    val pos = player.currentPosition.coerceAtLeast(0L)
+                    val updated = SeriesWatchProfileStore.updateProfile(
+                        this@DonghuaPlayerActivity,
+                        state.donghua?.id,
+                    ) {
+                        val start = it.customOpStartMs?.takeIf { s -> s < pos - 15_000L }
+                            ?: (pos - skipIntroSecState * 1000L).coerceAtLeast(0L)
+                        it.copy(customOpStartMs = start, customOpEndMs = pos)
+                    }
+                    customSeriesOp = updated?.toLearnedOpWindow()
+                    gestureBanner = GestureToast(XsIcon.FORWARD, "OP End: ${formatTime(pos)}")
+                },
+                onMarkEdStart = {
+                    val pos = player.currentPosition.coerceAtLeast(0L)
+                    SeriesWatchProfileStore.updateProfile(this@DonghuaPlayerActivity, state.donghua?.id) {
+                        it.copy(customEdStartMs = pos)
+                    }
+                    customSeriesEdStartMs = pos
+                    gestureBanner = GestureToast(XsIcon.FORWARD, "ED Start: ${formatTime(pos)}")
+                },
+                onClearCustomMarkers = {
+                    SeriesWatchProfileStore.updateProfile(this@DonghuaPlayerActivity, state.donghua?.id) {
+                        it.copy(customOpStartMs = null, customOpEndMs = null, customEdStartMs = null)
+                    }
+                    customSeriesOp = null
+                    customSeriesEdStartMs = null
+                    gestureBanner = GestureToast(null, "OP/ED Markers Cleared")
+                },
+                onToggleBackgroundAudio = {
+                    bgAudioState = !bgAudioState
+                    backgroundAudioEnabled = bgAudioState
+                    gestureBanner = GestureToast(
+                        XsIcon.HEADPHONES,
+                        if (bgAudioState) "Background Audio: ON" else "Background Audio: OFF",
+                    )
                 },
             )
 
