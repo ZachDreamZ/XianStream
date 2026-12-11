@@ -26,9 +26,13 @@ class ExtensionInstallerPreference(
         }
     }
 
-    // Default to PRIVATE so extensions install natively inside XianStream without triggering
-    // OEM PackageInstaller / Huawei Pure Mode self-signed APK warnings.
-    override fun defaultValue() = ExtensionInstaller.PRIVATE
+    // Follow standard Android PackageInstaller protocol for signed public extension APKs
+    // (falling back to LEGACY on MIUI where PackageInstaller sessions are unreliable).
+    override fun defaultValue() = if (context.hasMiuiPackageInstaller) {
+        ExtensionInstaller.LEGACY
+    } else {
+        ExtensionInstaller.PACKAGEINSTALLER
+    }
 
     private fun check(value: ExtensionInstaller): ExtensionInstaller {
         when (value) {
