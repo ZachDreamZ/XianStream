@@ -1,5 +1,17 @@
 # XianStream Release Notes
 
+## v6.0 — Flagship Donghua Cinema Suite
+
+### Added
+- **Flagship Home Hub (`DonghuaHomeHub` & `DonghuaScheduleHelper`)**: Added a **"Continue Watching" Hero Rail** at the top of the Library with live episode progress bars and 1-tap direct-to-player resume, plus a toggleable Mon–Sun **Weekly Donghua Airing Calendar** grouping ongoing library series by release day.
+- **Gapless Next-Episode Binge Engine**: Preloads and appends the next episode directly into ExoPlayer's `MediaItem` playlist at 65% playback for <150 ms zero-reload transitions when tapping Skip ED / Next Episode or finishing an episode.
+- **Donghua Subtitle Studio & Night Dimmer**: Added configurable subtitle edge styles (`Outline`, `Shadow`, `Clean`), vertical subtitle height positioning (`5%–20%`), and a 4-level **Night Brightness Dimmer** scrim (`OFF / 25% / 45% / 65%`) below Android's 5% hardware brightness floor.
+- **Smart Offline Binge Queue & Auto-Management**: Added **Auto-Download Next N Unwatched Episodes** (with Wi-Fi-only guard), **Auto-Delete Watched Offline Episodes** at 85% completion, a 1-tap **"Queue +3 Offline"** + storage meter bar in the Episode Drawer, and full controls in Settings.
+- **Pro Player Scrub Preview & Scene Bookmarks (`SceneBookmarkStore`)**: Added a floating Obsidian & Jade scrub preview card (with real local frame thumbnails for offline episodes + exact seek delta) and persistent 1-tap **Scene Bookmarks** per episode accessible from the Episode Drawer.
+- **Header-Injecting LAN Cast Proxy (`LocalCastProxyServer`)**: Built a lightweight local HTTP/1.1 Range streaming proxy that injects extension `Referer`/`Cookie`/`User-Agent` headers (and serves offline files) so Smart TVs, DLNA renderers, and external players stream without 403 errors.
+
+---
+
 ## v5.5.2 — Full-Sweep Reliability & Playback Bug-Fix Pass
 
 ### Fixed

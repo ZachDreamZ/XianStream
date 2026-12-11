@@ -7,7 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.media.AudioManager
+import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
@@ -93,19 +95,24 @@ import eu.kanade.tachiyomi.ui.player.engine.FrameCaptureHelper
 import eu.kanade.tachiyomi.ui.player.engine.HlsSegmentPrefetcher
 import eu.kanade.tachiyomi.ui.player.engine.IdmStreamTelemetry
 import eu.kanade.tachiyomi.ui.player.engine.LearnedOpWindow
+import eu.kanade.tachiyomi.ui.player.engine.LocalCastProxyServer
 import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadTask
 import eu.kanade.tachiyomi.ui.player.engine.PlaybackLoopController
 import eu.kanade.tachiyomi.ui.player.engine.PlayerMediaSessionController
 import eu.kanade.tachiyomi.ui.player.engine.ResolutionCap
+import eu.kanade.tachiyomi.ui.player.engine.SceneBookmarkStore
 import eu.kanade.tachiyomi.ui.player.engine.SleepTimerPreset
 import eu.kanade.tachiyomi.ui.player.engine.SmartSkipController
 import eu.kanade.tachiyomi.ui.player.engine.StreamDiagnosticsHelper
 import eu.kanade.tachiyomi.ui.player.engine.StreamQualityMode
+import eu.kanade.tachiyomi.ui.player.engine.SubtitleEdgeStyle
 import eu.kanade.tachiyomi.ui.player.engine.ThermalCasGuard
 import eu.kanade.tachiyomi.ui.player.engine.TrackSelectorHelper
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationEngine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
 import mihon.app.di.appGraph
 import okhttp3.Headers
 import tachiyomi.domain.chapter.model.Chapter
@@ -121,6 +128,7 @@ class DonghuaPlayerActivity : BaseActivity() {
     private val cinemaAudioEngine = CinemaAudioEngine()
     private val mediaSessionController = PlayerMediaSessionController()
     private var thermalCasGuard: ThermalCasGuard? = null
+    private var castProxyServer: LocalCastProxyServer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -143,8 +151,20 @@ class DonghuaPlayerActivity : BaseActivity() {
                     },
                     onNextEpisode = {
                         persistCurrentProgress()
-                        viewModel.playEpisodeByOffset(1)
+                        val player = exoPlayer
+                        if (player != null && player.hasNextMediaItem() &&
+                            viewModel.state.value.preloadedNextEpisode != null
+                        ) {
+                            player.seekToNextMediaItem()
+                        } else {
+                            viewModel.playEpisodeByOffset(1)
+                        }
                     },
+                    onGaplessNextTransition = {
+                        persistCurrentProgress()
+                        viewModel.onGaplessTransitionToNext()
+                    },
+                    onQueueNextOffline = { count -> viewModel.queueNextEpisodesOffline(count) },
                     onSelectEpisode = { ep ->
                         persistCurrentProgress()
                         viewModel.playEpisode(ep)
@@ -198,6 +218,8 @@ class DonghuaPlayerActivity : BaseActivity() {
         mediaSessionController.release()
         thermalCasGuard?.release()
         thermalCasGuard = null
+        castProxyServer?.stop()
+        castProxyServer = null
         hlsPrefetcher?.release()
         hlsPrefetcher = null
         exoPlayer?.release()
@@ -262,6 +284,8 @@ class DonghuaPlayerActivity : BaseActivity() {
         onEnterPiP: () -> Unit,
         onPreviousEpisode: () -> Unit,
         onNextEpisode: () -> Unit,
+        onGaplessNextTransition: () -> Boolean,
+        onQueueNextOffline: (Int) -> Unit,
         onSelectEpisode: (Chapter) -> Unit,
         onSelectQuality: (Int, Long) -> Unit,
         onSelectSpeed: (Float) -> Unit,
@@ -333,12 +357,33 @@ class DonghuaPlayerActivity : BaseActivity() {
             mutableIntStateOf(videoPrefs.skipIntroSeconds.get().coerceIn(15, 180))
         }
         val latestHasNextEpisode by rememberUpdatedState(state.hasNextEpisode)
+        val latestPreloadedNextVideo by rememberUpdatedState(state.preloadedNextVideo)
         val latestAutoPlayNext by rememberUpdatedState(autoPlayNextEnabled)
         val latestSleepPreset by rememberUpdatedState(sleepPreset)
         val latestAudioBoost by rememberUpdatedState(audioBoostEnabled)
         var subtitleGoldState by remember { mutableStateOf(videoPrefs.subtitleGoldAccent.get()) }
         var subtitleScaleState by remember {
             mutableIntStateOf(videoPrefs.subtitleScalePercent.get().coerceIn(75, 150))
+        }
+        var subtitleEdgeStyle by remember {
+            mutableStateOf(SubtitleEdgeStyle.fromOrdinalSafe(videoPrefs.subtitleEdgeStyle.get()))
+        }
+        var subtitleBottomPaddingPct by remember {
+            mutableIntStateOf(videoPrefs.subtitleBottomPaddingPercent.get().coerceIn(5, 25))
+        }
+        var nightDimmerPercent by remember {
+            mutableIntStateOf(videoPrefs.nightDimmerPercent.get().coerceIn(0, 65))
+        }
+        var isCastActive by remember { mutableStateOf(false) }
+        var scrubPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+        var sceneBookmarks by remember(episodeKey) {
+            mutableStateOf(
+                if (episodeKey != null) {
+                    SceneBookmarkStore.getBookmarks(this@DonghuaPlayerActivity, episodeKey)
+                } else {
+                    emptyList()
+                },
+            )
         }
         var fidelityPreset by remember {
             mutableStateOf(FidelityPreset.fromOrdinalSafe(videoPrefs.videoFidelityPreset.get()))
@@ -393,6 +438,19 @@ class DonghuaPlayerActivity : BaseActivity() {
                     videoFormatBadge = TrackSelectorHelper.formatVideoBadge(player.videoFormat)
                 }
 
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    if (player.currentMediaItemIndex > 0) {
+                        val preloadedVid = latestPreloadedNextVideo
+                        if (onGaplessNextTransition()) {
+                            activeHeadersRef.set(preloadedVid?.headers)
+                            if (player.mediaItemCount > 1) {
+                                player.removeMediaItem(0)
+                            }
+                            gestureBanner = GestureToast(XsIcon.BOLT, "Gapless Next Episode")
+                        }
+                    }
+                }
+
                 override fun onMetadata(metadata: Metadata) {
                     val detected = ChapterMarkerSkipParser.extractFromMetadata(metadata)
                     if (detected.opWindow != null && detectedChapterOp == null) {
@@ -442,6 +500,10 @@ class DonghuaPlayerActivity : BaseActivity() {
                 if (thermalCasGuard === casGuard) {
                     thermalCasGuard = null
                 }
+                castProxyServer?.stop()
+                castProxyServer = null
+                scrubPreviewBitmap?.recycle()
+                scrubPreviewBitmap = null
                 hlsPrefetcher?.release()
                 hlsPrefetcher = null
                 if (exoPlayer === player) {
@@ -575,13 +637,64 @@ class DonghuaPlayerActivity : BaseActivity() {
                 )
             }
 
-            val mediaItem = buildMediaItem(video)
+            val targetMediaId = "${state.currentEpisode?.id ?: 0L}:$streamUrl"
+            if (player.currentMediaItem?.mediaId == targetMediaId) {
+                return@LaunchedEffect
+            }
+            val mediaItem = buildMediaItem(video, state.currentEpisode?.id)
             player.setMediaItem(mediaItem)
             player.prepare()
             if (state.resumePositionMs > 0L) {
                 player.seekTo(state.resumePositionMs)
             }
             player.playWhenReady = true
+        }
+
+        // Queue preloaded next episode directly into ExoPlayer playlist for <150ms gapless transition
+        LaunchedEffect(state.preloadedNextEpisode?.id, state.preloadedNextVideo) {
+            val nextEp = state.preloadedNextEpisode ?: return@LaunchedEffect
+            val nextVid = state.preloadedNextVideo ?: return@LaunchedEffect
+            val nextUrl = nextVid.videoUrl ?: nextVid.url
+            val nextId = "${nextEp.id}:$nextUrl"
+            if (player.mediaItemCount == 1 && player.currentMediaItem?.mediaId != nextId) {
+                player.addMediaItem(1, buildMediaItem(nextVid, nextEp.id))
+            }
+        }
+
+        // Extract local video scrub preview thumbnail asynchronously while scrubbing offline/local episodes
+        LaunchedEffect(isScrubbing, scrubPositionMs, state.activeVideo) {
+            if (!isScrubbing) {
+                scrubPreviewBitmap?.recycle()
+                scrubPreviewBitmap = null
+                return@LaunchedEffect
+            }
+            val url = state.activeVideo?.videoUrl ?: state.activeVideo?.url ?: return@LaunchedEffect
+            if (!url.startsWith("file:", ignoreCase = true) && !url.startsWith("content:", ignoreCase = true)) {
+                return@LaunchedEffect
+            }
+            delay(120L)
+            val targetUs = scrubPositionMs.toLong().coerceAtLeast(0L) * 1_000L
+            val bmp = withContext(Dispatchers.IO) {
+                runCatching {
+                    val retriever = MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(this@DonghuaPlayerActivity, url.toUri())
+                        retriever.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                            ?.let { raw ->
+                                val scaled = Bitmap.createScaledBitmap(raw, 320, 180, true)
+                                if (scaled !== raw) raw.recycle()
+                                scaled
+                            }
+                    } finally {
+                        runCatching { retriever.release() }
+                    }
+                }.getOrNull()
+            }
+            if (bmp != null) {
+                val old = scrubPreviewBitmap
+                scrubPreviewBitmap = bmp
+                if (old !== bmp) old?.recycle()
+            }
         }
 
         // Apply playback speed (or 2.0x while long-pressing)
@@ -721,11 +834,17 @@ class DonghuaPlayerActivity : BaseActivity() {
                 },
         ) {
             if (state.activeVideo != null) {
-                val captionStyle = remember(subtitleGoldState) {
-                    TrackSelectorHelper.buildCaptionStyle(subtitleGoldState)
+                val captionStyle = remember(subtitleGoldState, subtitleEdgeStyle) {
+                    TrackSelectorHelper.buildCaptionStyle(subtitleGoldState, subtitleEdgeStyle)
                 }
-                val captionKey = remember(subtitleGoldState, subtitleScaleState) {
-                    (if (subtitleGoldState) 1 else 0) * 1000 + subtitleScaleState
+                val captionKey = remember(
+                    subtitleGoldState,
+                    subtitleScaleState,
+                    subtitleEdgeStyle,
+                    subtitleBottomPaddingPct,
+                ) {
+                    val base = (if (subtitleGoldState) 1 else 0) * 100_000 + subtitleEdgeStyle.ordinal * 10_000
+                    base + subtitleScaleState * 100 + subtitleBottomPaddingPct
                 }
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
@@ -739,7 +858,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                                 setFractionalTextSize(
                                     SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * (subtitleScaleState / 100f),
                                 )
-                                setBottomPaddingFraction(0.08f)
+                                setBottomPaddingFraction(subtitleBottomPaddingPct / 100f)
                             }
                             tag = captionKey
                             layoutParams = FrameLayout.LayoutParams(
@@ -762,6 +881,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                                 setFractionalTextSize(
                                     SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * (subtitleScaleState / 100f),
                                 )
+                                setBottomPaddingFraction(subtitleBottomPaddingPct / 100f)
                             }
                         }
                     },
@@ -769,6 +889,14 @@ class DonghuaPlayerActivity : BaseActivity() {
                         playerViewRef.set(null)
                         view.player = null
                     },
+                )
+            }
+
+            if (nightDimmerPercent > 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = nightDimmerPercent / 100f)),
                 )
             }
 
@@ -1078,6 +1206,9 @@ class DonghuaPlayerActivity : BaseActivity() {
                     isPlayingOffline = state.isPlayingOffline,
                     downloadTask = currentDownloadTask,
                     currentPositionMs = if (isScrubbing) scrubPositionMs.toLong() else currentPositionMs,
+                    isScrubbing = isScrubbing,
+                    scrubDeltaMs = scrubPositionMs.toLong() - currentPositionMs,
+                    scrubPreviewBitmap = scrubPreviewBitmap,
                     bufferedAheadSeconds = bufferedAheadSeconds,
                     durationMs = durationMs,
                     playbackSpeed = state.playbackSpeed,
@@ -1188,6 +1319,10 @@ class DonghuaPlayerActivity : BaseActivity() {
                 subtitleGoldState = subtitleGoldState,
                 autoPlayNextEnabled = autoPlayNextEnabled,
                 subtitleScaleState = subtitleScaleState,
+                subtitleEdgeStyle = subtitleEdgeStyle,
+                subtitleBottomPaddingPct = subtitleBottomPaddingPct,
+                nightDimmerPercent = nightDimmerPercent,
+                isCastActive = isCastActive,
                 fidelityPreset = fidelityPreset,
                 audioPreset = audioPreset,
                 abLoopState = abLoopState,
@@ -1221,6 +1356,70 @@ class DonghuaPlayerActivity : BaseActivity() {
                     subtitleScaleState = nextScale
                     videoPrefs.subtitleScalePercent.set(nextScale)
                     gestureBanner = GestureToast(null, "Sub Size: $nextScale%")
+                },
+                onCycleSubtitleEdgeStyle = {
+                    val next = subtitleEdgeStyle.next()
+                    subtitleEdgeStyle = next
+                    videoPrefs.subtitleEdgeStyle.set(next.ordinal)
+                    gestureBanner = GestureToast(null, "Sub Style: ${next.label}")
+                },
+                onCycleSubtitlePadding = {
+                    val next = TrackSelectorHelper.nextSubtitlePaddingPercent(subtitleBottomPaddingPct)
+                    subtitleBottomPaddingPct = next
+                    videoPrefs.subtitleBottomPaddingPercent.set(next)
+                    gestureBanner = GestureToast(null, "Sub Height: $next%")
+                },
+                onCycleNightDimmer = {
+                    val next = TrackSelectorHelper.nextNightDimmerPercent(nightDimmerPercent)
+                    nightDimmerPercent = next
+                    videoPrefs.nightDimmerPercent.set(next)
+                    gestureBanner = GestureToast(
+                        XsIcon.MOON,
+                        if (next > 0) "Night Dimmer: $next%" else "Night Dimmer: OFF",
+                    )
+                },
+                onAddSceneBookmark = {
+                    val epId = state.currentEpisode?.id
+                    if (epId != null) {
+                        sceneBookmarks = SceneBookmarkStore.addBookmark(
+                            context = this@DonghuaPlayerActivity,
+                            episodeId = epId,
+                            positionMs = player.currentPosition,
+                        )
+                        gestureBanner = GestureToast(
+                            XsIcon.SPARKLE,
+                            "Bookmarked ${formatTime(player.currentPosition)}",
+                        )
+                    }
+                },
+                onCastToTv = {
+                    val activeVid = state.activeVideo
+                    if (isCastActive) {
+                        castProxyServer?.stop()
+                        castProxyServer = null
+                        isCastActive = false
+                        gestureBanner = GestureToast(null, "Cast Proxy Stopped")
+                    } else if (activeVid != null) {
+                        val proxy = castProxyServer
+                            ?: LocalCastProxyServer(cacheManager.videoOkHttpClient).also { castProxyServer = it }
+                        val url = activeVid.videoUrl ?: activeVid.url
+                        val session = proxy.startOrUpdate(url, activeVid.headers)
+                        isCastActive = true
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("XianStream Cast URL", session.streamUrl))
+                        showCinemaSettings = false
+                        gestureBanner = GestureToast(XsIcon.CLIPBOARD, "Cast URL Copied · Launching TV")
+                        runCatching {
+                            val castIntent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(session.streamUrl.toUri(), LocalCastProxyServer.inferMimeType(url))
+                                val series = state.donghua?.title.orEmpty()
+                                val epName = state.currentEpisode?.name.orEmpty()
+                                val titleText = "$series - $epName"
+                                putExtra("title", titleText)
+                            }
+                            startActivity(Intent.createChooser(castIntent, "Cast / Open on TV or Player"))
+                        }
+                    }
                 },
                 onSelectFidelity = { preset ->
                     fidelityPreset = preset
@@ -1388,12 +1587,33 @@ class DonghuaPlayerActivity : BaseActivity() {
                 }
             }
 
+            val offlineStorageBytes = remember(offlineTasks, showEpisodeDrawer) {
+                if (showEpisodeDrawer) viewModel.getTotalOfflineStorageBytes() else 0L
+            }
             EpisodeQuickSwitcherDrawer(
                 visible = showEpisodeDrawer,
                 episodes = state.episodes,
                 currentEpisodeId = state.currentEpisode?.id,
                 offlineTasks = offlineTasks,
+                offlineStorageBytes = offlineStorageBytes,
+                sceneBookmarks = sceneBookmarks,
                 isEpisodeDownloaded = { viewModel.isEpisodeDownloaded(it) },
+                onQueueNextOffline = { count ->
+                    onQueueNextOffline(count)
+                    gestureBanner = GestureToast(XsIcon.DOWNLOAD, "Queued Next $count Offline")
+                },
+                onJumpToBookmark = { posMs ->
+                    VideoOptimizationEngine.seekExact(player, posMs)
+                    currentPositionMs = posMs
+                    showEpisodeDrawer = false
+                    gestureBanner = GestureToast(XsIcon.FORWARD, "Jumped to ${formatTime(posMs)}")
+                },
+                onRemoveBookmark = { bmId ->
+                    val epId = state.currentEpisode?.id
+                    if (epId != null) {
+                        sceneBookmarks = SceneBookmarkStore.removeBookmark(this@DonghuaPlayerActivity, epId, bmId)
+                    }
+                },
                 onClose = { showEpisodeDrawer = false },
                 onSelectEpisode = { ep ->
                     showEpisodeDrawer = false
@@ -1403,7 +1623,7 @@ class DonghuaPlayerActivity : BaseActivity() {
         }
     }
 
-    private fun buildMediaItem(video: Video): MediaItem {
+    private fun buildMediaItem(video: Video, episodeId: Long? = null): MediaItem {
         val streamUrl = video.videoUrl ?: video.url
         val subtitleConfigs = video.subtitleTracks.map { sub ->
             val mimeType = when (sub.url.lowercase().substringBefore('?').substringAfterLast('.')) {
@@ -1418,6 +1638,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                 .build()
         }
         return MediaItem.Builder()
+            .setMediaId("${episodeId ?: 0L}:$streamUrl")
             .setUri(streamUrl.toUri())
             .setCustomCacheKey(streamUrl)
             .setSubtitleConfigurations(subtitleConfigs)

@@ -9,13 +9,22 @@ import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BooleanPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.IntPreferenceValue
+import eu.kanade.tachiyomi.source.model.SManga
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.protobuf.ProtoBuf
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import okio.Buffer
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.Execution
 import org.junit.jupiter.api.parallel.ExecutionMode
+import tachiyomi.domain.library.model.LibraryManga
+import tachiyomi.domain.manga.model.Manga
+import java.io.File
+import java.time.DayOfWeek
+import java.time.ZoneOffset
 import java.util.Locale
+import kotlin.time.Instant
 
 @Execution(ExecutionMode.CONCURRENT)
 class XianStreamPlayerEngineTest {
@@ -355,5 +364,109 @@ class XianStreamPlayerEngineTest {
         } finally {
             Locale.setDefault(previous)
         }
+    }
+
+    @Test
+    fun `v6_0 DonghuaScheduleHelper builds Continue Watching rail and Weekly Airing Calendar accurately`() {
+        // 2026-12-07T12:00:00Z is Monday; 2026-12-09T12:00:00Z is Wednesday
+        val mon = Instant.parse("2026-12-07T12:00:00Z")
+        val wed = Instant.parse("2026-12-09T12:00:00Z")
+        val older = Instant.parse("2026-12-01T12:00:00Z")
+
+        val m1 = Manga.create().copy(id = 1L, title = "Renegade Immortal", status = SManga.ONGOING.toLong())
+        val m2 = Manga.create().copy(id = 2L, title = "Swallowed Star", status = SManga.ONGOING.toLong())
+        val m3 = Manga.create().copy(id = 3L, title = "Completed Show", status = SManga.COMPLETED.toLong())
+
+        val items = listOf(
+            LibraryManga(m1, listOf(0L), totalChapters = 100, readCount = 40, bookmarkCount = 0, wed, wed, wed),
+            LibraryManga(m2, listOf(0L), totalChapters = 80, readCount = 80, bookmarkCount = 0, mon, mon, mon),
+            LibraryManga(m3, listOf(0L), totalChapters = 24, readCount = 12, bookmarkCount = 0, older, older, older),
+        )
+
+        val cw = DonghuaScheduleHelper.buildContinueWatchingList(items, limit = 5)
+        cw.size shouldBe 3
+        // Unread items rank ahead of caught-up items, sorted by lastRead descending
+        cw[0].libraryManga.id shouldBe 1L
+        cw[0].nextEpisodeNumber shouldBe 41L
+        cw[1].libraryManga.id shouldBe 3L
+        cw[2].libraryManga.id shouldBe 2L
+
+        val schedule = DonghuaScheduleHelper.buildWeeklyAiringSchedule(items, ZoneOffset.UTC)
+        schedule.size shouldBe 7
+        schedule.first { it.dayOfWeek == DayOfWeek.MONDAY }.entries.map { it.id } shouldBe listOf(2L)
+        schedule.first { it.dayOfWeek == DayOfWeek.WEDNESDAY }.entries.map { it.id } shouldBe listOf(1L)
+        schedule.first { it.dayOfWeek == DayOfWeek.FRIDAY }.entries.isEmpty() shouldBe true
+    }
+
+    @Test
+    fun `v6_0 SceneBookmarkStore deduplicates, sorts, sanitizes, and round-trips scene bookmarks`() {
+        val raw = listOf(
+            SceneBookmark(id = 2L, episodeId = 7L, positionMs = 90_000L, label = "Boss|Fight\nEpic", createdAtMs = 2L),
+            SceneBookmark(id = 1L, episodeId = 7L, positionMs = 15_000L, label = "Opening Clash", createdAtMs = 1L),
+        )
+        val encoded = SceneBookmarkStore.serialize(raw)
+        val decoded = SceneBookmarkStore.deserialize(7L, encoded)
+        decoded.size shouldBe 2
+        decoded[0].positionMs shouldBe 15_000L
+        decoded[1].label shouldBe "Boss Fight Epic"
+
+        // Merging a bookmark within 1.5s replaces the nearby marker instead of duplicating
+        val merged = SceneBookmarkStore.mergeBookmark(
+            decoded,
+            SceneBookmark(id = 3L, episodeId = 7L, positionMs = 15_800L, label = "Updated Clash", createdAtMs = 3L),
+        )
+        merged.size shouldBe 2
+        merged[0].label shouldBe "Updated Clash"
+    }
+
+    @Test
+    fun `v6_0 LocalCastProxyServer parses HTTP byte ranges and serves local files with 206 Partial Content`() {
+        LocalCastProxyServer.parseByteRange("bytes=0-9", 100L) shouldBe (0L to 9L)
+        LocalCastProxyServer.parseByteRange("bytes=50-", 100L) shouldBe (50L to 99L)
+        LocalCastProxyServer.parseByteRange("bytes=-20", 100L) shouldBe (80L to 99L)
+        LocalCastProxyServer.parseByteRange("invalid", 100L) shouldBe null
+        LocalCastProxyServer.inferMimeType("https://cdn.example/video.m3u8?token=1") shouldBe
+            "application/vnd.apple.mpegurl"
+
+        val tmp = File.createTempFile("xianstream_cast_test", ".mp4")
+        val payload = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ".toByteArray(Charsets.US_ASCII)
+        tmp.writeBytes(payload)
+        val client = OkHttpClient()
+        val server = LocalCastProxyServer(client)
+        try {
+            val session = server.startOrUpdate(tmp.toURI().toString(), null, bindHost = "127.0.0.1")
+            val req = Request.Builder().url(session.streamUrl).header("Range", "bytes=0-9").build()
+            client.newCall(req).execute().use { resp ->
+                resp.code shouldBe 206
+                resp.header("Content-Range") shouldBe "bytes 0-9/${payload.size}"
+                resp.body.string() shouldBe "0123456789"
+            }
+            // Wrong token returns 404
+            val badUrl = session.streamUrl.replace(session.token, "wrongtoken00")
+            client.newCall(Request.Builder().url(badUrl).build()).execute().use { resp ->
+                resp.code shouldBe 404
+            }
+        } finally {
+            server.stop()
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun `v6_0 SubtitleEdgeStyle, Night Dimmer, and subtitle vertical padding cycle deterministically`() {
+        SubtitleEdgeStyle.OUTLINE.next() shouldBe SubtitleEdgeStyle.DROP_SHADOW
+        SubtitleEdgeStyle.DROP_SHADOW.next() shouldBe SubtitleEdgeStyle.CLEAN
+        SubtitleEdgeStyle.CLEAN.next() shouldBe SubtitleEdgeStyle.OUTLINE
+        SubtitleEdgeStyle.fromOrdinalSafe(99) shouldBe SubtitleEdgeStyle.OUTLINE
+
+        TrackSelectorHelper.nextNightDimmerPercent(0) shouldBe 25
+        TrackSelectorHelper.nextNightDimmerPercent(25) shouldBe 45
+        TrackSelectorHelper.nextNightDimmerPercent(45) shouldBe 65
+        TrackSelectorHelper.nextNightDimmerPercent(65) shouldBe 0
+
+        TrackSelectorHelper.nextSubtitlePaddingPercent(8) shouldBe 14
+        TrackSelectorHelper.nextSubtitlePaddingPercent(14) shouldBe 20
+        TrackSelectorHelper.nextSubtitlePaddingPercent(20) shouldBe 5
+        TrackSelectorHelper.nextSubtitlePaddingPercent(5) shouldBe 8
     }
 }
