@@ -26,7 +26,7 @@ import okhttp3.Headers
  * - Zero-Buffer [DefaultLoadControl] (60s–240s buffer, 128 MB RAM budget, 1.0s fast start)
  * - Lossless Quality Lock [DefaultTrackSelector] (disables ABR resolution drops on slow links)
  * - Hardware async MediaCodec [DefaultRenderersFactory] (zero-copy 10-bit HDR passthrough)
- * - Instant keyframe seeking ([SeekParameters.CLOSEST_SYNC])
+ * - Instant keyframe seeking ([SeekParameters.CLOSEST_SYNC]) with [seekExact] for frame step / A-B loop
  * - High-performance Wi-Fi WakeLock ([C.WAKE_MODE_NETWORK]) so OS power-saving never throttles IDM sockets
  * - Automatic Audio Focus & Bluetooth Becoming-Noisy pause handling
  */
@@ -74,7 +74,7 @@ object VideoOptimizationEngine {
 
         // 3. Hardware-Accelerated RenderersFactory with async MediaCodec queueing
         val renderersFactory = DefaultRenderersFactory(appContext).apply {
-            setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+            setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             setEnableDecoderFallback(true)
             if (preferences.hardwareAsyncDecoding.get()) {
                 forceEnableMediaCodecAsynchronousQueueing()
@@ -119,10 +119,22 @@ object VideoOptimizationEngine {
             .setSeekParameters(SeekParameters.CLOSEST_SYNC)
             .setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
             .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
+            .experimentalSetDynamicSchedulingEnabled(true)
             .build()
             .apply {
                 playWhenReady = true
             }
+    }
+
+    /**
+     * Performs a frame-accurate [SeekParameters.EXACT] seek (for -1f/+1f frame step and A-B loop)
+     * and immediately queues restoration of [SeekParameters.CLOSEST_SYNC] so timeline scrubbing
+     * stays instant. Both calls execute in FIFO order on ExoPlayer's internal playback Looper.
+     */
+    fun seekExact(player: ExoPlayer, positionMs: Long) {
+        player.setSeekParameters(SeekParameters.EXACT)
+        player.seekTo(positionMs.coerceAtLeast(0L))
+        player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
     }
 
     private const val TARGET_BUFFER_BYTES = 128 * 1024 * 1024 // 128 MB RAM read-ahead budget

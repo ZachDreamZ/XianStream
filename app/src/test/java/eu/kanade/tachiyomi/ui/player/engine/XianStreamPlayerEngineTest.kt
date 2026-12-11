@@ -283,4 +283,30 @@ class XianStreamPlayerEngineTest {
         StreamDiagnosticsHelper.formatFps(23.976f) shouldBe "23.9"
         StreamDiagnosticsHelper.formatFps(60.0f) shouldBe "60"
     }
+
+    @Test
+    fun `ThermalCasGuard resolves thermal and battery-saver CAS throttling cleanly`() {
+        val orig = ThermalCasGuard.resolveEffectivePreset(FidelityPreset.ORIGINAL, 4, true)
+        orig.effectivePreset shouldBe FidelityPreset.ORIGINAL
+        orig.throttled shouldBe false
+
+        val normal = ThermalCasGuard.resolveEffectivePreset(FidelityPreset.CINEMA_VIVID, 0, false)
+        normal.effectivePreset shouldBe FidelityPreset.CINEMA_VIVID
+        normal.throttled shouldBe false
+
+        val warm = ThermalCasGuard.resolveEffectivePreset(FidelityPreset.CINEMA_VIVID, 2, false)
+        warm.effectivePreset shouldBe FidelityPreset.CRISP_360P
+        warm.throttled shouldBe true
+        warm.reason shouldBe "Warm Device"
+
+        val severe = ThermalCasGuard.resolveEffectivePreset(FidelityPreset.CRISP_360P, 3, false)
+        severe.effectivePreset shouldBe FidelityPreset.ORIGINAL
+        severe.throttled shouldBe true
+        severe.reason shouldBe "Thermal Guard"
+
+        val battery = ThermalCasGuard.resolveEffectivePreset(FidelityPreset.CRISP_360P, 0, true)
+        battery.effectivePreset shouldBe FidelityPreset.ORIGINAL
+        battery.throttled shouldBe true
+        battery.reason shouldBe "Battery Saver"
+    }
 }
