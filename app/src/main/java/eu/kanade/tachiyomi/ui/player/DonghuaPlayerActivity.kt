@@ -79,6 +79,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -474,13 +475,21 @@ class DonghuaPlayerActivity : BaseActivity() {
         var cinemaColorPreset by remember {
             mutableStateOf(CinemaColorPreset.fromOrdinalSafe(videoPrefs.cinemaColorPreset.get()))
         }
-        var lastAppliedEffectKey by remember { mutableStateOf("ORIG:STD") }
+        var lastAppliedEffectKey by remember {
+            mutableStateOf(
+                PlaybackResilienceController.buildEffectKey(
+                    FidelityPreset.ORIGINAL.name,
+                    CinemaColorPreset.STANDARD.name,
+                ),
+            )
+        }
         var dualSubCues by remember(episodeKey) { mutableStateOf<List<DualSubtitleCue>>(emptyList()) }
         var bgAudioState by remember { mutableStateOf(backgroundAudioEnabled) }
         var customSeriesOp by remember(state.donghua?.id) { mutableStateOf<LearnedOpWindow?>(null) }
         var customSeriesEdStartMs by remember(state.donghua?.id) { mutableStateOf<Long?>(null) }
         val hadNetworkErrorRef = remember { AtomicBoolean(false) }
         val lastReconnectAttemptRef = remember { AtomicLong(0L) }
+        val isMultiTouchPinchingRef = remember { AtomicBoolean(false) }
         var thermalStatus by remember { mutableIntStateOf(0) }
         var powerSaveActive by remember { mutableStateOf(false) }
         var audioPreset by remember {
@@ -650,23 +659,29 @@ class DonghuaPlayerActivity : BaseActivity() {
                 }
             }
             runCatching {
-                registerReceiver(noisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+                ContextCompat.registerReceiver(
+                    this@DonghuaPlayerActivity,
+                    noisyReceiver,
+                    IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                    ContextCompat.RECEIVER_NOT_EXPORTED,
+                )
             }
             val connectivityMgr = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             val networkCallback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    val now = System.currentTimeMillis()
-                    val elapsed = now - lastReconnectAttemptRef.get()
-                    if (PlaybackResilienceController.shouldAutoReconnect(
-                            isPlayingOffline = latestIsPlayingOffline,
-                            hadNetworkFailure = hadNetworkErrorRef.get(),
-                            isCurrentlyPlaying = player.isPlaying,
-                            elapsedSinceLastAttemptMs = elapsed,
-                        )
-                    ) {
-                        lastReconnectAttemptRef.set(now)
-                        hadNetworkErrorRef.set(false)
-                        runOnUiThread {
+                    runOnUiThread {
+                        if (exoPlayer !== player) return@runOnUiThread
+                        val now = System.currentTimeMillis()
+                        val elapsed = now - lastReconnectAttemptRef.get()
+                        if (PlaybackResilienceController.shouldAutoReconnect(
+                                isPlayingOffline = latestIsPlayingOffline,
+                                hadNetworkFailure = hadNetworkErrorRef.get(),
+                                isCurrentlyPlaying = player.isPlaying,
+                                elapsedSinceLastAttemptMs = elapsed,
+                            )
+                        ) {
+                            lastReconnectAttemptRef.set(now)
+                            hadNetworkErrorRef.set(false)
                             player.prepare()
                             player.play()
                             gestureBanner = GestureToast(XsIcon.BOLT, "Network Restored · Resuming")
@@ -690,7 +705,6 @@ class DonghuaPlayerActivity : BaseActivity() {
                 }
                 castProxyServer?.stop()
                 castProxyServer = null
-                scrubPreviewBitmap?.recycle()
                 scrubPreviewBitmap = null
                 hlsPrefetcher?.release()
                 hlsPrefetcher = null
@@ -712,7 +726,10 @@ class DonghuaPlayerActivity : BaseActivity() {
             } else {
                 cinemaColorPreset
             }
-            val effectKey = "${resolution.effectivePreset.name}:${effectiveColor.name}"
+            val effectKey = PlaybackResilienceController.buildEffectKey(
+                resolution.effectivePreset.name,
+                effectiveColor.name,
+            )
             if (lastAppliedEffectKey != effectKey) {
                 val ok = DonghuaFidelityEnhancer.apply(player, resolution.effectivePreset, effectiveColor)
                 lastAppliedEffectKey = if (ok) effectKey else "ORIGINAL:STANDARD"
@@ -884,7 +901,12 @@ class DonghuaPlayerActivity : BaseActivity() {
                 )
             }
 
-            val targetMediaId = "${state.currentEpisode?.id ?: 0L}:$streamUrl:$subtitleOffsetMs:${extraSubtitles.size}"
+            val targetMediaId = PlaybackResilienceController.buildMediaId(
+                episodeId = state.currentEpisode?.id,
+                streamUrl = streamUrl,
+                subtitleOffsetMs = subtitleOffsetMs,
+                extraSubtitleCount = extraSubtitles.size,
+            )
             if (player.currentMediaItem?.mediaId == targetMediaId) {
                 return@LaunchedEffect
             }
@@ -906,21 +928,40 @@ class DonghuaPlayerActivity : BaseActivity() {
             player.playWhenReady = true
         }
 
+        // Reset transient scrub & seekbar state cleanly whenever switching episodes
+        LaunchedEffect(episodeKey) {
+            isScrubbing = false
+            gestureSeekPreviewMs = null
+            currentPositionMs = 0L
+            bufferedPositionMs = 0L
+            durationMs = 0L
+            scrubPreviewBitmap = null
+        }
+
         // Queue preloaded next episode directly into ExoPlayer playlist for <150ms gapless transition
-        LaunchedEffect(state.preloadedNextEpisode?.id, state.preloadedNextVideo) {
+        LaunchedEffect(state.preloadedNextEpisode?.id, state.preloadedNextVideo, subtitleOffsetMs) {
             val nextEp = state.preloadedNextEpisode ?: return@LaunchedEffect
             val nextVid = state.preloadedNextVideo ?: return@LaunchedEffect
             val nextUrl = nextVid.videoUrl ?: nextVid.url
-            val nextId = "${nextEp.id}:$nextUrl"
+            val nextId = PlaybackResilienceController.buildMediaId(
+                episodeId = nextEp.id,
+                streamUrl = nextUrl,
+                subtitleOffsetMs = subtitleOffsetMs,
+                extraSubtitleCount = 0,
+            )
             if (player.mediaItemCount == 1 && player.currentMediaItem?.mediaId != nextId) {
-                player.addMediaItem(1, buildMediaItem(nextVid, nextEp.id))
+                val nextItem = withContext(Dispatchers.IO) {
+                    buildMediaItem(nextVid, nextEp.id, emptyList(), subtitleOffsetMs)
+                }
+                if (player.mediaItemCount == 1 && player.currentMediaItem?.mediaId != nextId) {
+                    player.addMediaItem(1, nextItem)
+                }
             }
         }
 
         // Extract local video scrub preview thumbnail asynchronously while scrubbing offline/local episodes
         LaunchedEffect(isScrubbing, scrubPositionMs, state.activeVideo) {
             if (!isScrubbing) {
-                scrubPreviewBitmap?.recycle()
                 scrubPreviewBitmap = null
                 return@LaunchedEffect
             }
@@ -958,9 +999,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                 }.getOrNull()
             }
             if (bmp != null) {
-                val old = scrubPreviewBitmap
                 scrubPreviewBitmap = bmp
-                if (old !== bmp) old?.recycle()
             }
         }
 
@@ -970,10 +1009,10 @@ class DonghuaPlayerActivity : BaseActivity() {
             player.playbackParameters = PlaybackParameters(activeSpeed)
         }
 
-        // Apply 60 FPS / High-Refresh display lock & HFR video track priority
-        LaunchedEffect(player, fpsMode, tracksRevision) {
+        // Apply 60 FPS / High-Refresh display lock & HFR video track priority (respecting manual quality/cap)
+        LaunchedEffect(player, fpsMode, tracksRevision, resolutionCap) {
             applyWindowRefreshRate(fpsMode)
-            TrackSelectorHelper.applyFpsPreference(player, fpsMode)
+            TrackSelectorHelper.applyFpsPreference(player, fpsMode, resolutionCap)
         }
 
         // Toggle subtitles via Media3 TrackSelectionParameters
@@ -1012,11 +1051,19 @@ class DonghuaPlayerActivity : BaseActivity() {
             }
         }
 
+        // Safety guard: if controls ever hide mid-scrub, never leave isScrubbing stranded true
+        LaunchedEffect(controlsVisible) {
+            if (!controlsVisible && isScrubbing) {
+                isScrubbing = false
+            }
+        }
+
         // Auto-hide controls while playing, and auto-hide Lock pill 5s after locking or tapping
         LaunchedEffect(
             controlsVisible,
             isPlaying,
             isLocked,
+            isScrubbing,
             showEpisodeDrawer,
             showCinemaSettings,
             showQualitySheet,
@@ -1029,7 +1076,13 @@ class DonghuaPlayerActivity : BaseActivity() {
             if (isLocked && controlsVisible) {
                 delay(5_000L)
                 controlsVisible = false
-            } else if (controlsVisible && isPlaying && !anySheetOpen) {
+            } else if (PlaybackResilienceController.shouldAutoHideControls(
+                    controlsVisible = controlsVisible,
+                    isPlaying = isPlaying,
+                    anySheetOpen = anySheetOpen,
+                    isScrubbing = isScrubbing,
+                )
+            ) {
                 delay(3_500L)
                 controlsVisible = false
             }
@@ -1072,7 +1125,9 @@ class DonghuaPlayerActivity : BaseActivity() {
                                 lastDoubleTapMs = now
                                 val step = if (isForward) 10_000L else -10_000L
                                 val maxDur = durationMs.coerceAtLeast(0L)
-                                player.seekTo((player.currentPosition + step).coerceIn(0L, maxDur))
+                                val target = (player.currentPosition + step).coerceIn(0L, maxDur)
+                                player.seekTo(target)
+                                currentPositionMs = target
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 val secs = accum / 1000L
                                 val sign = if (secs >= 0L) "+" else ""
@@ -1120,7 +1175,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                             gestureSeekStartMs = player.currentPosition.coerceAtLeast(0L)
                         },
                         onDragEnd = {
-                            if (activeAxis == DragGestureAxis.HORIZONTAL_SEEK) {
+                            if (!isMultiTouchPinchingRef.get() && activeAxis == DragGestureAxis.HORIZONTAL_SEEK) {
                                 gestureSeekPreviewMs?.let { target ->
                                     player.seekTo(target)
                                     currentPositionMs = target
@@ -1135,7 +1190,10 @@ class DonghuaPlayerActivity : BaseActivity() {
                             gestureSeekPreviewMs = null
                         },
                         onDrag = { _, dragAmount ->
-                            if (isLocked || latestAnySheetOpen) return@detectDragGestures
+                            if (isLocked || latestAnySheetOpen || isMultiTouchPinchingRef.get()) {
+                                gestureSeekPreviewMs = null
+                                return@detectDragGestures
+                            }
                             totalDx += dragAmount.x
                             totalDy += dragAmount.y
                             if (activeAxis == DragGestureAxis.NONE) {
@@ -1184,23 +1242,31 @@ class DonghuaPlayerActivity : BaseActivity() {
                         awaitFirstDown(requireUnconsumed = false)
                         var zoomAccum = 1f
                         var pinchHandled = false
-                        do {
-                            val event = awaitPointerEvent()
-                            if (!isLocked && !latestAnySheetOpen && event.changes.size >= 2 && !pinchHandled) {
-                                zoomAccum *= event.calculateZoom()
-                                if (zoomAccum >= 1.18f) {
-                                    resizeModeIndex = 1 // Crop (Fill)
-                                    pinchHandled = true
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    gestureBanner = GestureToast(null, "Pinch: Fill Screen")
-                                } else if (zoomAccum <= 0.85f) {
-                                    resizeModeIndex = 0 // Fit
-                                    pinchHandled = true
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    gestureBanner = GestureToast(null, "Pinch: Fit Screen")
+                        try {
+                            do {
+                                val event = awaitPointerEvent()
+                                if (event.changes.size >= 2) {
+                                    isMultiTouchPinchingRef.set(true)
+                                    gestureSeekPreviewMs = null
                                 }
-                            }
-                        } while (event.changes.any { it.pressed })
+                                if (!isLocked && !latestAnySheetOpen && event.changes.size >= 2 && !pinchHandled) {
+                                    zoomAccum *= event.calculateZoom()
+                                    if (zoomAccum >= 1.18f) {
+                                        resizeModeIndex = 1 // Crop (Fill)
+                                        pinchHandled = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        gestureBanner = GestureToast(null, "Pinch: Fill Screen")
+                                    } else if (zoomAccum <= 0.85f) {
+                                        resizeModeIndex = 0 // Fit
+                                        pinchHandled = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        gestureBanner = GestureToast(null, "Pinch: Fit Screen")
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
+                        } finally {
+                            isMultiTouchPinchingRef.set(false)
+                        }
                     }
                 },
         ) {
@@ -1287,13 +1353,18 @@ class DonghuaPlayerActivity : BaseActivity() {
                     offsetMs = subtitleOffsetMs,
                 )
                 if (!activeDualLine.isNullOrBlank()) {
+                    val dualSubTopPad = PlaybackResilienceController.computeDualSubTopPaddingDp(
+                        controlsVisible = controlsVisible,
+                        isLocked = isLocked,
+                        hasGestureBanner = gestureBanner != null,
+                    ).dp
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = Color(0xAA09100F),
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .statusBarsPadding()
-                            .padding(top = 14.dp, start = 28.dp, end = 28.dp),
+                            .padding(top = dualSubTopPad, start = 28.dp, end = 28.dp),
                     ) {
                         Text(
                             text = activeDualLine,
@@ -1625,10 +1696,14 @@ class DonghuaPlayerActivity : BaseActivity() {
                         if (player.isPlaying) player.pause() else player.play()
                     },
                     onSeekBackward = {
-                        player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
+                        val target = (player.currentPosition - 10_000L).coerceAtLeast(0L)
+                        player.seekTo(target)
+                        currentPositionMs = target
                     },
                     onSeekForward = {
-                        player.seekTo((player.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L)))
+                        val target = (player.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L))
+                        player.seekTo(target)
+                        currentPositionMs = target
                     },
                     onStepFrame = { forward ->
                         val fps = player.videoFormat?.frameRate ?: 0f
@@ -1662,9 +1737,10 @@ class DonghuaPlayerActivity : BaseActivity() {
                             startMs = startPos,
                             skipSeconds = skipIntroSecState,
                         )
-                        player.seekTo(
-                            (startPos + skipIntroSecState * 1000L).coerceAtMost(durationMs.coerceAtLeast(0L)),
-                        )
+                        val skipTarget = (startPos + skipIntroSecState * 1000L)
+                            .coerceAtMost(durationMs.coerceAtLeast(0L))
+                        player.seekTo(skipTarget)
+                        currentPositionMs = skipTarget
                         gestureBanner = GestureToast(XsIcon.FORWARD, "SKIPPED OP +${skipIntroSecState}s · LEARNED")
                     },
                     onScrub = { value ->
@@ -1672,7 +1748,9 @@ class DonghuaPlayerActivity : BaseActivity() {
                         scrubPositionMs = value
                     },
                     onScrubFinished = {
-                        player.seekTo(scrubPositionMs.toLong())
+                        val target = scrubPositionMs.toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
+                        player.seekTo(target)
+                        currentPositionMs = target
                         isScrubbing = false
                     },
                     onPreviousEpisode = onPreviousEpisode,
@@ -2147,7 +2225,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                     fpsMode = mode
                     videoPrefs.fpsPreferenceMode.set(mode.ordinal)
                     val hzLabel = applyWindowRefreshRate(mode)
-                    TrackSelectorHelper.applyFpsPreference(player, mode)
+                    TrackSelectorHelper.applyFpsPreference(player, mode, resolutionCap)
                     if (mode != FpsPreferenceMode.AUTO && state.videos.size > 1) {
                         val hfrIdx = state.videos.indexOfFirst { TrackSelectorHelper.isSixtyFpsLabel(it.quality) }
                         if (hfrIdx >= 0 && hfrIdx != state.selectedVideoIndex) {
@@ -2276,7 +2354,14 @@ class DonghuaPlayerActivity : BaseActivity() {
                 .build()
         }
         return MediaItem.Builder()
-            .setMediaId("${episodeId ?: 0L}:$streamUrl:$subtitleOffsetMs:${extraSubtitles.size}")
+            .setMediaId(
+                PlaybackResilienceController.buildMediaId(
+                    episodeId = episodeId,
+                    streamUrl = streamUrl,
+                    subtitleOffsetMs = subtitleOffsetMs,
+                    extraSubtitleCount = extraSubtitles.size,
+                ),
+            )
             .setUri(streamUrl.toUri())
             .setCustomCacheKey(streamUrl)
             .setSubtitleConfigurations(subtitleConfigs)
