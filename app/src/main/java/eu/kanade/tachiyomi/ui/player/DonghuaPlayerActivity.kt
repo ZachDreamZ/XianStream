@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.media.AudioManager
 import android.media.MediaMetadataRetriever
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
@@ -26,9 +27,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,7 +64,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -90,6 +97,7 @@ import eu.kanade.tachiyomi.ui.player.engine.ChapterMarkerSkipParser
 import eu.kanade.tachiyomi.ui.player.engine.CinemaAudioEngine
 import eu.kanade.tachiyomi.ui.player.engine.CinemaAudioPreset
 import eu.kanade.tachiyomi.ui.player.engine.DonghuaFidelityEnhancer
+import eu.kanade.tachiyomi.ui.player.engine.DragGestureAxis
 import eu.kanade.tachiyomi.ui.player.engine.FidelityPreset
 import eu.kanade.tachiyomi.ui.player.engine.FrameCaptureHelper
 import eu.kanade.tachiyomi.ui.player.engine.HlsSegmentPrefetcher
@@ -98,6 +106,7 @@ import eu.kanade.tachiyomi.ui.player.engine.LearnedOpWindow
 import eu.kanade.tachiyomi.ui.player.engine.LocalCastProxyServer
 import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadTask
 import eu.kanade.tachiyomi.ui.player.engine.PlaybackLoopController
+import eu.kanade.tachiyomi.ui.player.engine.PlayerGestureHelper
 import eu.kanade.tachiyomi.ui.player.engine.PlayerMediaSessionController
 import eu.kanade.tachiyomi.ui.player.engine.ResolutionCap
 import eu.kanade.tachiyomi.ui.player.engine.SceneBookmarkStore
@@ -109,6 +118,7 @@ import eu.kanade.tachiyomi.ui.player.engine.SubtitleEdgeStyle
 import eu.kanade.tachiyomi.ui.player.engine.ThermalCasGuard
 import eu.kanade.tachiyomi.ui.player.engine.TrackSelectorHelper
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationEngine
+import eu.kanade.tachiyomi.ui.player.engine.WarmFilterPreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -298,6 +308,8 @@ class DonghuaPlayerActivity : BaseActivity() {
         val videoPrefs = remember { appGraph.videoOptimizationPreferences }
         val cacheManager = remember { appGraph.videoCacheManager }
         val audioManager = remember { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+        val batteryManager = remember { getSystemService(Context.BATTERY_SERVICE) as? BatteryManager }
+        val haptic = LocalHapticFeedback.current
         val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
 
         val showTelemetry = remember { videoPrefs.showTelemetryHud.get() }
@@ -311,7 +323,11 @@ class DonghuaPlayerActivity : BaseActivity() {
         var subtitlesEnabled by remember { mutableStateOf(true) }
         var audioBoostEnabled by remember { mutableStateOf(false) }
         var resizeModeIndex by remember { mutableIntStateOf(0) }
-        var isLongPress2x by remember { mutableStateOf(false) }
+        var holdSpeedOverride by remember { mutableStateOf<Float?>(null) }
+        var lastDoubleTapMs by remember { mutableLongStateOf(0L) }
+        var doubleTapAccumMs by remember { mutableLongStateOf(0L) }
+        var gestureSeekPreviewMs by remember { mutableStateOf<Long?>(null) }
+        var gestureSeekStartMs by remember { mutableLongStateOf(0L) }
 
         var isPlaying by remember { mutableStateOf(true) }
         var isBuffering by remember { mutableStateOf(true) }
@@ -373,6 +389,9 @@ class DonghuaPlayerActivity : BaseActivity() {
         }
         var nightDimmerPercent by remember {
             mutableIntStateOf(videoPrefs.nightDimmerPercent.get().coerceIn(0, 65))
+        }
+        var warmFilterPreset by remember {
+            mutableStateOf(WarmFilterPreset.fromOrdinalSafe(videoPrefs.warmFilterPreset.get()))
         }
         var isCastActive by remember { mutableStateOf(false) }
         var scrubPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -605,7 +624,7 @@ class DonghuaPlayerActivity : BaseActivity() {
 
         // Auto-dismiss gesture feedback toast
         LaunchedEffect(gestureBanner) {
-            if (gestureBanner != null && !isLongPress2x) {
+            if (gestureBanner != null && holdSpeedOverride == null) {
                 delay(1000L)
                 gestureBanner = null
             }
@@ -697,9 +716,9 @@ class DonghuaPlayerActivity : BaseActivity() {
             }
         }
 
-        // Apply playback speed (or 2.0x while long-pressing)
-        LaunchedEffect(state.playbackSpeed, isLongPress2x) {
-            val activeSpeed = if (isLongPress2x) 2.0f else state.playbackSpeed
+        // Apply playback speed (or 0.5x Slow-Mo / 2.0x Fast-Forward while long-pressing)
+        LaunchedEffect(state.playbackSpeed, holdSpeedOverride) {
+            val activeSpeed = holdSpeedOverride ?: state.playbackSpeed
             player.playbackParameters = PlaybackParameters(activeSpeed)
         }
 
@@ -739,10 +758,11 @@ class DonghuaPlayerActivity : BaseActivity() {
             }
         }
 
-        // Auto-hide controls while playing
+        // Auto-hide controls while playing, and auto-hide Lock pill 5s after locking or tapping
         LaunchedEffect(
             controlsVisible,
             isPlaying,
+            isLocked,
             showEpisodeDrawer,
             showCinemaSettings,
             showQualitySheet,
@@ -752,8 +772,11 @@ class DonghuaPlayerActivity : BaseActivity() {
                 showCinemaSettings ||
                 showQualitySheet ||
                 showDiagnosticsSheet
-            if (controlsVisible && isPlaying && !anySheetOpen) {
-                delay(3500L)
+            if (isLocked && controlsVisible) {
+                delay(5_000L)
+                controlsVisible = false
+            } else if (controlsVisible && isPlaying && !anySheetOpen) {
+                delay(3_500L)
                 controlsVisible = false
             }
         }
@@ -783,16 +806,26 @@ class DonghuaPlayerActivity : BaseActivity() {
                         },
                         onDoubleTap = { offset ->
                             if (!isLocked && !latestAnySheetOpen) {
-                                val isLeft = offset.x < size.width / 2f
-                                if (isLeft) {
-                                    player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
-                                    gestureBanner = GestureToast(XsIcon.REWIND, "-10s")
-                                } else {
-                                    player.seekTo(
-                                        (player.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L)),
-                                    )
-                                    gestureBanner = GestureToast(XsIcon.FORWARD, "+10s")
-                                }
+                                val isForward = offset.x >= size.width / 2f
+                                val now = System.currentTimeMillis()
+                                val accum = PlayerGestureHelper.computeAccumulatedDoubleTapMs(
+                                    currentAccumMs = doubleTapAccumMs,
+                                    lastTapMs = lastDoubleTapMs,
+                                    nowMs = now,
+                                    isForward = isForward,
+                                )
+                                doubleTapAccumMs = accum
+                                lastDoubleTapMs = now
+                                val step = if (isForward) 10_000L else -10_000L
+                                val maxDur = durationMs.coerceAtLeast(0L)
+                                player.seekTo((player.currentPosition + step).coerceIn(0L, maxDur))
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                val secs = accum / 1000L
+                                val sign = if (secs >= 0L) "+" else ""
+                                gestureBanner = GestureToast(
+                                    if (isForward) XsIcon.FORWARD else XsIcon.REWIND,
+                                    "${sign}${secs}s",
+                                )
                             }
                         },
                         onPress = {
@@ -800,36 +833,120 @@ class DonghuaPlayerActivity : BaseActivity() {
                                 try {
                                     tryAwaitRelease()
                                 } finally {
-                                    if (isLongPress2x) {
-                                        isLongPress2x = false
+                                    if (holdSpeedOverride != null) {
+                                        holdSpeedOverride = null
                                         gestureBanner = null
                                     }
                                 }
                             }
                         },
-                        onLongPress = {
+                        onLongPress = { offset ->
                             if (!isLocked && !latestAnySheetOpen) {
-                                isLongPress2x = true
-                                gestureBanner = GestureToast(XsIcon.BOLT, "2.0x Hold")
+                                val (speed, label) = PlayerGestureHelper.resolveLongPressHoldSpeed(
+                                    isLeftHalf = offset.x < size.width / 2f,
+                                )
+                                holdSpeedOverride = speed
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                gestureBanner = GestureToast(XsIcon.BOLT, label)
                             }
                         },
                     )
                 }
                 .pointerInput(isLocked) {
-                    detectVerticalDragGestures { change, dragAmount ->
-                        if (isLocked || latestAnySheetOpen) return@detectVerticalDragGestures
-                        val delta = -dragAmount / (size.height.coerceAtLeast(1) * 0.8f)
-                        val isLeftHalf = change.position.x < size.width / 2f
-                        if (isLeftHalf) {
-                            brightnessLevel = (brightnessLevel + delta).coerceIn(0.05f, 1.0f)
-                            setScreenBrightness(brightnessLevel)
-                            gestureBanner = GestureToast(XsIcon.BRIGHTNESS, "${(brightnessLevel * 100).toInt()}%")
-                        } else {
-                            volumeFraction = (volumeFraction + delta).coerceIn(0f, 1f)
-                            val targetVol = (volumeFraction * maxVolume).toInt().coerceIn(0, maxVolume)
-                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
-                            gestureBanner = GestureToast(XsIcon.VOLUME, "${(volumeFraction * 100).toInt()}%")
-                        }
+                    var activeAxis = DragGestureAxis.NONE
+                    var startX = 0f
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    detectDragGestures(
+                        onDragStart = { startOffset ->
+                            activeAxis = DragGestureAxis.NONE
+                            startX = startOffset.x
+                            totalDx = 0f
+                            totalDy = 0f
+                            gestureSeekStartMs = player.currentPosition.coerceAtLeast(0L)
+                        },
+                        onDragEnd = {
+                            if (activeAxis == DragGestureAxis.HORIZONTAL_SEEK) {
+                                gestureSeekPreviewMs?.let { target ->
+                                    player.seekTo(target)
+                                    currentPositionMs = target
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+                            activeAxis = DragGestureAxis.NONE
+                            gestureSeekPreviewMs = null
+                        },
+                        onDragCancel = {
+                            activeAxis = DragGestureAxis.NONE
+                            gestureSeekPreviewMs = null
+                        },
+                        onDrag = { _, dragAmount ->
+                            if (isLocked || latestAnySheetOpen) return@detectDragGestures
+                            totalDx += dragAmount.x
+                            totalDy += dragAmount.y
+                            if (activeAxis == DragGestureAxis.NONE) {
+                                activeAxis = PlayerGestureHelper.lockDragAxis(
+                                    totalDx = totalDx,
+                                    totalDy = totalDy,
+                                    startX = startX,
+                                    screenWidthPx = size.width.toFloat(),
+                                )
+                            }
+                            when (activeAxis) {
+                                DragGestureAxis.HORIZONTAL_SEEK -> {
+                                    gestureSeekPreviewMs = PlayerGestureHelper.computeHorizontalSeekTargetMs(
+                                        startPosMs = gestureSeekStartMs,
+                                        totalDx = totalDx,
+                                        screenWidthPx = size.width.toFloat(),
+                                        durationMs = durationMs,
+                                    )
+                                }
+                                DragGestureAxis.LEFT_BRIGHTNESS -> {
+                                    val delta = -dragAmount.y / (size.height.coerceAtLeast(1) * 0.8f)
+                                    brightnessLevel = (brightnessLevel + delta).coerceIn(0.05f, 1.0f)
+                                    setScreenBrightness(brightnessLevel)
+                                    gestureBanner = GestureToast(
+                                        XsIcon.BRIGHTNESS,
+                                        "${(brightnessLevel * 100).toInt()}%",
+                                    )
+                                }
+                                DragGestureAxis.RIGHT_VOLUME -> {
+                                    val delta = -dragAmount.y / (size.height.coerceAtLeast(1) * 0.8f)
+                                    volumeFraction = (volumeFraction + delta).coerceIn(0f, 1f)
+                                    val targetVol = (volumeFraction * maxVolume).toInt().coerceIn(0, maxVolume)
+                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                                    gestureBanner = GestureToast(
+                                        XsIcon.VOLUME,
+                                        "${(volumeFraction * 100).toInt()}%",
+                                    )
+                                }
+                                DragGestureAxis.NONE -> Unit
+                            }
+                        },
+                    )
+                }
+                .pointerInput(isLocked) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        var zoomAccum = 1f
+                        var pinchHandled = false
+                        do {
+                            val event = awaitPointerEvent()
+                            if (!isLocked && !latestAnySheetOpen && event.changes.size >= 2 && !pinchHandled) {
+                                zoomAccum *= event.calculateZoom()
+                                if (zoomAccum >= 1.18f) {
+                                    resizeModeIndex = 1 // Crop (Fill)
+                                    pinchHandled = true
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    gestureBanner = GestureToast(null, "Pinch: Fill Screen")
+                                } else if (zoomAccum <= 0.85f) {
+                                    resizeModeIndex = 0 // Fit
+                                    pinchHandled = true
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    gestureBanner = GestureToast(null, "Pinch: Fit Screen")
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
                     }
                 },
         ) {
@@ -892,12 +1009,52 @@ class DonghuaPlayerActivity : BaseActivity() {
                 )
             }
 
+            if (warmFilterPreset != WarmFilterPreset.OFF) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(warmFilterPreset.overlayArgb)),
+                )
+            }
+
             if (nightDimmerPercent > 0) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(Color.Black.copy(alpha = nightDimmerPercent / 100f)),
                 )
+            }
+
+            // Live Horizontal Swipe-to-Scrub Floating Center HUD
+            val swipeTarget = gestureSeekPreviewMs
+            if (swipeTarget != null && !isLocked) {
+                val delta = swipeTarget - gestureSeekStartMs
+                val sign = if (delta >= 0L) "+" else "-"
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xEE09100F),
+                    border = BorderStroke(1.dp, Color(0x995EEAD4)),
+                    modifier = Modifier.align(Alignment.Center),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "${formatTime(swipeTarget)} / ${formatTime(durationMs)}",
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "$sign${formatTime(kotlin.math.abs(delta))}",
+                            color = Color(0xFF5EEAD4),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
             }
 
             if (state.isLoading || (isBuffering && state.errorMessage == null)) {
@@ -907,12 +1064,9 @@ class DonghuaPlayerActivity : BaseActivity() {
                 )
             }
 
-            // Floating Smart Donghua OP/ED Skip Pill (visible even when controls are hidden)
-            val showSkipOp =
-                !isLocked &&
-                    SmartSkipController.shouldShowSkipOpPill(currentPositionMs, durationMs, opSkippedForEpisode)
+            // Floating Skip ED Pill (floating Skip OP removed to keep playback unobtrusive)
             val showSkipEd =
-                !isLocked && !showSkipOp &&
+                !isLocked &&
                     SmartSkipController.shouldShowSkipEdPill(
                         positionMs = currentPositionMs,
                         durationMs = durationMs,
@@ -920,7 +1074,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                         detectedEdStartMs = detectedChapterEdStartMs,
                     )
             AnimatedVisibility(
-                visible = showSkipOp || showSkipEd,
+                visible = showSkipEd,
                 enter = fadeIn() + scaleIn(
                     initialScale = 0.90f,
                     animationSpec = spring(
@@ -934,32 +1088,9 @@ class DonghuaPlayerActivity : BaseActivity() {
                     .padding(end = 24.dp, bottom = if (controlsVisible) 112.dp else 28.dp),
             ) {
                 JadeActionPill(
-                    label = if (showSkipOp) {
-                        "SKIP OP +${skipIntroSecState}s"
-                    } else {
-                        "SKIP ED · NEXT EP"
-                    },
+                    label = "SKIP ED · NEXT EP",
                     goldRim = true,
-                    onClick = {
-                        if (showSkipOp) {
-                            opSkippedForEpisode = true
-                            val startPos = player.currentPosition
-                            undoSkipPositionMs = startPos
-                            val skipSec = learnedOpWindow?.skipSeconds ?: skipIntroSecState
-                            SmartSkipController.recordSeriesOp(
-                                context = this@DonghuaPlayerActivity,
-                                mangaId = state.donghua?.id,
-                                startMs = startPos,
-                                skipSeconds = skipSec,
-                            )
-                            val targetMs = (startPos + skipSec * 1000L)
-                                .coerceAtMost(durationMs.coerceAtLeast(0L))
-                            player.seekTo(targetMs)
-                            gestureBanner = GestureToast(XsIcon.FORWARD, "SKIPPED OP +${skipSec}s · LEARNED")
-                        } else {
-                            onNextEpisode()
-                        }
-                    },
+                    onClick = onNextEpisode,
                 )
             }
 
@@ -1092,7 +1223,10 @@ class DonghuaPlayerActivity : BaseActivity() {
                     .padding(start = 24.dp),
             ) {
                 Button(
-                    onClick = { isLocked = false },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        isLocked = false
+                    },
                     shape = RoundedCornerShape(24.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.secondary,
@@ -1224,10 +1358,22 @@ class DonghuaPlayerActivity : BaseActivity() {
                     resizeLabel = currentResizeMode.second,
                     videoFormatBadge = videoFormatBadge,
                     fidelityBadge = if (fidelityPreset != FidelityPreset.ORIGINAL) fidelityPreset.badge else null,
+                    liveStatusStrip = PlayerGestureHelper.formatLiveStatusStrip(
+                        nowEpochMs = System.currentTimeMillis(),
+                        batteryPercent = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
+                        remainingMs = (durationMs - currentPositionMs).coerceAtLeast(0L),
+                        playbackSpeed = state.playbackSpeed,
+                    ),
+                    sceneBookmarkFractions = if (durationMs > 0L) {
+                        sceneBookmarks.map { (it.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) }
+                    } else {
+                        emptyList()
+                    },
                     telemetry = telemetry,
                     onBack = onBack,
                     onEnterPiP = onEnterPiP,
                     onLockScreen = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         isLocked = true
                         controlsVisible = true
                     },
@@ -1322,6 +1468,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                 subtitleEdgeStyle = subtitleEdgeStyle,
                 subtitleBottomPaddingPct = subtitleBottomPaddingPct,
                 nightDimmerPercent = nightDimmerPercent,
+                warmFilterPreset = warmFilterPreset,
                 isCastActive = isCastActive,
                 fidelityPreset = fidelityPreset,
                 audioPreset = audioPreset,
@@ -1377,6 +1524,12 @@ class DonghuaPlayerActivity : BaseActivity() {
                         XsIcon.MOON,
                         if (next > 0) "Night Dimmer: $next%" else "Night Dimmer: OFF",
                     )
+                },
+                onCycleWarmFilter = {
+                    val next = warmFilterPreset.next()
+                    warmFilterPreset = next
+                    videoPrefs.warmFilterPreset.set(next.ordinal)
+                    gestureBanner = GestureToast(XsIcon.MOON, "Eye-Care: ${next.label}")
                 },
                 onAddSceneBookmark = {
                     val epId = state.currentEpisode?.id
