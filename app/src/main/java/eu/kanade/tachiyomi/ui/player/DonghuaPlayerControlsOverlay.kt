@@ -1,0 +1,470 @@
+package eu.kanade.tachiyomi.ui.player
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import eu.kanade.tachiyomi.source.model.Video
+import eu.kanade.tachiyomi.ui.player.engine.IdmStreamTelemetry
+import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadStatus
+import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadTask
+import java.util.Locale
+
+@Composable
+internal fun PlayerControlsOverlay(
+    donghuaTitle: String,
+    episodeTitle: String,
+    isPlaying: Boolean,
+    isPlayingOffline: Boolean,
+    downloadTask: OfflineDownloadTask?,
+    currentPositionMs: Long,
+    bufferedAheadSeconds: Long,
+    durationMs: Long,
+    playbackSpeed: Float,
+    videos: List<Video>,
+    selectedVideoIndex: Int,
+    hasPreviousEpisode: Boolean,
+    hasNextEpisode: Boolean,
+    showTelemetry: Boolean,
+    losslessLocked: Boolean,
+    skipIntroSec: Int,
+    subtitlesEnabled: Boolean,
+    audioBoostEnabled: Boolean,
+    resizeLabel: String,
+    videoFormatBadge: String?,
+    fidelityBadge: String?,
+    telemetry: IdmStreamTelemetry,
+    onBack: () -> Unit,
+    onEnterPiP: () -> Unit,
+    onLockScreen: () -> Unit,
+    onOpenEpisodeDrawer: () -> Unit,
+    onToggleSubtitles: () -> Unit,
+    onToggleAudioBoost: () -> Unit,
+    onCycleResizeMode: () -> Unit,
+    onDownloadOffline: () -> Unit,
+    onPauseOfflineDownload: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSeekBackward: () -> Unit,
+    onSeekForward: () -> Unit,
+    onStepFrame: (Boolean) -> Unit,
+    onTelemetryClick: () -> Unit,
+    onSkipIntro: () -> Unit,
+    onScrub: (Float) -> Unit,
+    onScrubFinished: () -> Unit,
+    onPreviousEpisode: () -> Unit,
+    onNextEpisode: () -> Unit,
+    onSelectQuality: (Int) -> Unit,
+    onSelectSpeed: (Float) -> Unit,
+) {
+    var speedMenuExpanded by remember { mutableStateOf(false) }
+    var qualityMenuExpanded by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xCC0D1214),
+                        Color.Transparent,
+                        Color.Transparent,
+                        Color(0xE00D1214),
+                    ),
+                ),
+            ),
+    ) {
+        // Top bar: Back, Title, Offline Download, Speed, Quality, Episodes, PiP
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .align(Alignment.TopCenter),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onBack) {
+                    Text("← Back", color = Color.White, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = donghuaTitle,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = episodeTitle,
+                        color = Color(0xFFBFCBC7),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                // One-Tap IDM Offline Download button
+                val dlLabel = when {
+                    isPlayingOffline || downloadTask?.status == OfflineDownloadStatus.COMPLETED -> "✓ Offline"
+                    downloadTask?.status == OfflineDownloadStatus.DOWNLOADING -> {
+                        val eta = if (downloadTask.etaSeconds > 0L) " · ${downloadTask.etaSeconds}s" else ""
+                        "⬇ ${downloadTask.progressPercent}% (${downloadTask.activeConnections}x$eta)"
+                    }
+                    downloadTask?.status == OfflineDownloadStatus.PAUSED -> "▶ Resume DL"
+                    else -> "⬇ Save Offline"
+                }
+                TextButton(
+                    onClick = {
+                        if (downloadTask?.status == OfflineDownloadStatus.DOWNLOADING) {
+                            onPauseOfflineDownload()
+                        } else if (!isPlayingOffline && downloadTask?.status != OfflineDownloadStatus.COMPLETED) {
+                            onDownloadOffline()
+                        }
+                    },
+                ) {
+                    Text(
+                        text = dlLabel,
+                        color = if (isPlayingOffline || downloadTask?.status == OfflineDownloadStatus.COMPLETED) {
+                            MaterialTheme.colorScheme.tertiary
+                        } else {
+                            MaterialTheme.colorScheme.secondary
+                        },
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+
+                // Speed selector
+                Box {
+                    TextButton(onClick = { speedMenuExpanded = true }) {
+                        Text("${playbackSpeed}x", color = MaterialTheme.colorScheme.primary)
+                    }
+                    DropdownMenu(
+                        expanded = speedMenuExpanded,
+                        onDismissRequest = { speedMenuExpanded = false },
+                    ) {
+                        DonghuaPlayerActivity.SPEED_OPTIONS.forEach { speed ->
+                            DropdownMenuItem(
+                                text = { Text("${speed}x") },
+                                onClick = {
+                                    speedMenuExpanded = false
+                                    onSelectSpeed(speed)
+                                },
+                            )
+                        }
+                    }
+                }
+
+                // Quality selector
+                if (videos.size > 1) {
+                    Box {
+                        TextButton(onClick = { qualityMenuExpanded = true }) {
+                            Text(
+                                text = videos.getOrNull(selectedVideoIndex)?.quality ?: "Quality",
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = qualityMenuExpanded,
+                            onDismissRequest = { qualityMenuExpanded = false },
+                        ) {
+                            videos.forEachIndexed { idx, video ->
+                                DropdownMenuItem(
+                                    text = { Text(video.quality) },
+                                    onClick = {
+                                        qualityMenuExpanded = false
+                                        onSelectQuality(idx)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                TextButton(onClick = onOpenEpisodeDrawer) {
+                    Text("☰ Episodes", color = Color.White)
+                }
+
+                TextButton(onClick = onEnterPiP) {
+                    Text("PiP", color = Color.White)
+                }
+            }
+
+            // Live Animated Frosted-Glass Telemetry Pill
+            if (showTelemetry) {
+                val fmtPart = videoFormatBadge?.let { "$it · " }.orEmpty()
+                val fidelityPart = fidelityBadge?.let { " · $it" }.orEmpty()
+                val pillText = if (isPlayingOffline) {
+                    "${fmtPart}OFFLINE LOCAL · 0ms BUF$fidelityPart"
+                } else {
+                    val speedText = formatSpeed(telemetry.speedBytesPerSec)
+                    val qualityPart = if (losslessLocked) " · HI-FI" else ""
+                    val hedgePart = if (telemetry.hedgedSaves > 0) {
+                        " · ${telemetry.hedgedSaves} STALLS KILLED"
+                    } else {
+                        ""
+                    }
+                    val conns = "${telemetry.activeConnections}/${telemetry.maxConnections}"
+                    "$fmtPart${telemetry.modeLabel} ($conns) · $speedText · " +
+                        "+${bufferedAheadSeconds}s$qualityPart$fidelityPart$hedgePart"
+                }
+                JadeLiveTelemetryPill(
+                    text = pillText,
+                    isActive = isPlayingOffline || telemetry.isIdmActive,
+                    modifier = Modifier.padding(start = 12.dp, top = 2.dp),
+                    onClick = onTelemetryClick,
+                )
+            }
+        }
+
+        // Center playback controls (with -1f / +1f frame-step pills when paused)
+        Row(
+            modifier = Modifier.align(Alignment.Center),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = Color(0x88141C1F),
+                modifier = Modifier.clickable(onClick = onSeekBackward),
+            ) {
+                Text(
+                    text = "-10s",
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
+
+            if (!isPlaying) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xAA09100F),
+                    modifier = Modifier.clickable { onStepFrame(false) },
+                ) {
+                    Text(
+                        text = "-1f",
+                        color = Color(0xFF5EEAD4),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .size(64.dp)
+                    .clickable(onClick = onTogglePlayPause),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (isPlaying) "❚❚" else "▶",
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
+            if (!isPlaying) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xAA09100F),
+                    modifier = Modifier.clickable { onStepFrame(true) },
+                ) {
+                    Text(
+                        text = "+1f",
+                        color = Color(0xFF5EEAD4),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = Color(0x88141C1F),
+                modifier = Modifier.clickable(onClick = onSeekForward),
+            ) {
+                Text(
+                    text = "+10s",
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
+        }
+
+        // Bottom scrubber + utility controls (Lock, CC, Audio Boost, Aspect Ratio, Skip OP, Prev/Next)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = formatTime(currentPositionMs),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                Slider(
+                    value = currentPositionMs.toFloat().coerceIn(0f, durationMs.coerceAtLeast(1L).toFloat()),
+                    onValueChange = onScrub,
+                    onValueChangeFinished = onScrubFinished,
+                    valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp),
+                    colors = SliderDefaults.colors(
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                        inactiveTrackColor = Color(0x55FFFFFF),
+                    ),
+                )
+                Text(
+                    text = formatTime(durationMs),
+                    color = Color(0xFFBFCBC7),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onLockScreen) {
+                        Text("🔒", color = Color.White)
+                    }
+                    TextButton(onClick = onToggleSubtitles) {
+                        Text(
+                            text = "CC",
+                            color = if (subtitlesEnabled) MaterialTheme.colorScheme.primary else Color(0x66FFFFFF),
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    TextButton(onClick = onToggleAudioBoost) {
+                        Text(
+                            text = "🔊 Boost",
+                            color = if (audioBoostEnabled) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                Color(
+                                    0xAAFFFFFF,
+                                )
+                            },
+                        )
+                    }
+                    TextButton(onClick = onCycleResizeMode) {
+                        Text(resizeLabel, color = Color.White)
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = onPreviousEpisode,
+                        enabled = hasPreviousEpisode,
+                    ) {
+                        Text(
+                            text = "⏮ Prev",
+                            color = if (hasPreviousEpisode) Color.White else Color(0x55FFFFFF),
+                        )
+                    }
+
+                    val canSkipOp = durationMs >= 240_000L &&
+                        (currentPositionMs + skipIntroSec * 1000L) < (durationMs - 30_000L)
+                    if (canSkipOp) {
+                        Button(
+                            onClick = onSkipIntro,
+                            shape = RoundedCornerShape(20.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.secondary,
+                                contentColor = MaterialTheme.colorScheme.onSecondary,
+                            ),
+                        ) {
+                            Text("Skip OP +${skipIntroSec}s", fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    TextButton(
+                        onClick = onNextEpisode,
+                        enabled = hasNextEpisode,
+                    ) {
+                        Text(
+                            text = "Next ⏭",
+                            color = if (hasNextEpisode) Color.White else Color(0x55FFFFFF),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun formatTime(ms: Long): String {
+    val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
+}
+
+internal fun formatSpeed(bytesPerSec: Long): String {
+    return when {
+        bytesPerSec >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB/s", bytesPerSec / (1024.0 * 1024.0))
+        bytesPerSec >= 1024L -> String.format(Locale.US, "%.0f KB/s", bytesPerSec / 1024.0)
+        else -> "$bytesPerSec B/s"
+    }
+}

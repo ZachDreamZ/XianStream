@@ -55,11 +55,10 @@ private val DividerTint = Color(0x302DD4BF)
 @Composable
 fun JadeCinemaDock(
     modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null,
     content: @Composable RowScope.() -> Unit,
 ) {
     Surface(
-        modifier = if (onClick != null) modifier.clickable(onClick = onClick) else modifier,
+        modifier = modifier,
         shape = CircleShape,
         color = ObsidianGlass,
         border = BorderStroke(1.dp, DockBorder),
@@ -172,7 +171,7 @@ fun JadeLiveTelemetryPill(
     }
 
     Surface(
-        modifier = modifier,
+        modifier = if (onClick != null) modifier.clickable(onClick = onClick) else modifier,
         shape = CircleShape,
         color = ObsidianGlass,
         border = BorderStroke(1.dp, if (isActive) Color(0x702DD4BF) else Color(0x408FA8A2)),

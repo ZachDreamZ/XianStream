@@ -1,0 +1,550 @@
+package eu.kanade.tachiyomi.ui.player
+
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import eu.kanade.tachiyomi.source.model.Video
+import eu.kanade.tachiyomi.ui.player.engine.AbLoopState
+import eu.kanade.tachiyomi.ui.player.engine.CinemaAudioPreset
+import eu.kanade.tachiyomi.ui.player.engine.FidelityPreset
+import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadStatus
+import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadTask
+import eu.kanade.tachiyomi.ui.player.engine.PlaybackLoopController
+import eu.kanade.tachiyomi.ui.player.engine.ResolutionCap
+import eu.kanade.tachiyomi.ui.player.engine.StreamDiagnosticsSnapshot
+import eu.kanade.tachiyomi.ui.player.engine.TrackSelectorHelper
+import tachiyomi.domain.chapter.model.Chapter
+
+@Composable
+internal fun BoxScope.CinemaSettingsSheet(
+    visible: Boolean,
+    skipIntroSecState: Int,
+    subtitleGoldState: Boolean,
+    autoPlayNextEnabled: Boolean,
+    subtitleScaleState: Int,
+    fidelityPreset: FidelityPreset,
+    audioPreset: CinemaAudioPreset,
+    abLoopState: AbLoopState,
+    showDiagnosticsSheet: Boolean,
+    onClose: () -> Unit,
+    onSelectSkipIntro: (Int) -> Unit,
+    onToggleSubtitleGold: () -> Unit,
+    onToggleAutoPlayNext: () -> Unit,
+    onCycleSubtitleScale: () -> Unit,
+    onSelectFidelity: (FidelityPreset) -> Unit,
+    onSelectAudioPreset: (CinemaAudioPreset) -> Unit,
+    onToggleAbLoop: () -> Unit,
+    onCaptureFrame: () -> Unit,
+    onToggleDiagnostics: () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = Modifier
+            .align(Alignment.CenterEnd)
+            .padding(end = 20.dp),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color(0xF50B1211),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = "Cinema Settings",
+                        color = Color(0xFF5EEAD4),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "✕",
+                        color = Color(0xFFA9C4BE),
+                        modifier = Modifier
+                            .clickable(onClick = onClose)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(60, 85, 90, 120).forEach { sec ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (skipIntroSecState == sec) Color(0xDD0F6B50) else Color(0xFF141C1F),
+                            modifier = Modifier.clickable { onSelectSkipIntro(sec) },
+                        ) {
+                            Text(
+                                text = "OP ${sec}s",
+                                color = if (skipIntroSecState == sec) Color(0xFFE8C06A) else Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (subtitleGoldState) Color(0xDD0F6B50) else Color(0xFF141C1F),
+                        modifier = Modifier.clickable(onClick = onToggleSubtitleGold),
+                    ) {
+                        Text(
+                            text = if (subtitleGoldState) "Subs: Gold" else "Subs: White",
+                            color = if (subtitleGoldState) Color(0xFFE8C06A) else Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (autoPlayNextEnabled) Color(0xDD0F6B50) else Color(0xFF141C1F),
+                        modifier = Modifier.clickable(onClick = onToggleAutoPlayNext),
+                    ) {
+                        Text(
+                            text = if (autoPlayNextEnabled) "Up Next: ON" else "Up Next: OFF",
+                            color = if (autoPlayNextEnabled) Color(0xFF5EEAD4) else Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFF141C1F),
+                        modifier = Modifier.clickable(onClick = onCycleSubtitleScale),
+                    ) {
+                        Text(
+                            text = "Size: $subtitleScaleState%",
+                            color = Color(0xFF5EEAD4),
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FidelityPreset.entries.forEach { preset ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (fidelityPreset == preset) Color(0xDD0F6B50) else Color(0xFF141C1F),
+                            modifier = Modifier.clickable { onSelectFidelity(preset) },
+                        ) {
+                            Text(
+                                text = "✨ ${preset.badge}",
+                                color = if (fidelityPreset == preset) Color(0xFFE8C06A) else Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CinemaAudioPreset.entries.forEach { preset ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (audioPreset == preset) Color(0xDD0F6B50) else Color(0xFF141C1F),
+                            modifier = Modifier.clickable { onSelectAudioPreset(preset) },
+                        ) {
+                            Text(
+                                text = "🎧 ${preset.badge}",
+                                color = if (audioPreset == preset) Color(0xFFE8C06A) else Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (abLoopState !is AbLoopState.Inactive) {
+                            Color(0xDD0F6B50)
+                        } else {
+                            Color(0xFF141C1F)
+                        },
+                        modifier = Modifier.clickable(onClick = onToggleAbLoop),
+                    ) {
+                        Text(
+                            text = "🔁 ${PlaybackLoopController.formatBadge(abLoopState)}",
+                            color = if (abLoopState !is AbLoopState.Inactive) {
+                                Color(0xFFE8C06A)
+                            } else {
+                                Color(0xFF5EEAD4)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFF141C1F),
+                        modifier = Modifier.clickable(onClick = onCaptureFrame),
+                    ) {
+                        Text(
+                            text = "📸 Frame",
+                            color = Color(0xFF5EEAD4),
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (showDiagnosticsSheet) Color(0xDD0F6B50) else Color(0xFF141C1F),
+                        modifier = Modifier.clickable(onClick = onToggleDiagnostics),
+                    ) {
+                        Text(
+                            text = "📊 Stats",
+                            color = Color(0xFFE8C06A),
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun BoxScope.StreamDiagnosticsSheet(
+    visible: Boolean,
+    snapshot: StreamDiagnosticsSnapshot,
+    onCopyReport: () -> Unit,
+    onClose: () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + scaleIn(initialScale = 0.94f),
+        exit = fadeOut() + scaleOut(targetScale = 0.94f),
+        modifier = Modifier
+            .align(Alignment.TopStart)
+            .statusBarsPadding()
+            .padding(start = 20.dp, top = 88.dp),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color(0xF209100F),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = "Cinema Telemetry Pro",
+                        color = Color(0xFF5EEAD4),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "Copy",
+                        color = Color(0xFFE8C06A),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable(onClick = onCopyReport),
+                    )
+                    Text(
+                        text = "✕",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.clickable(onClick = onClose),
+                    )
+                }
+                Text(
+                    text = "Video: ${snapshot.videoSpec} · ${snapshot.videoCodec} · ${snapshot.videoBitrate}",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Text(
+                    text = "Audio: ${snapshot.audioSpec} · ${snapshot.audioCodec} · DSP ${snapshot.audioPresetLabel}",
+                    color = Color(0xFFB5CEC9),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Text(
+                    text = "Net: ${snapshot.transportSpec} · +${snapshot.bufferAheadSec}s",
+                    color = Color(0xFF5EEAD4),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Text(
+                    text = "GPU: ${snapshot.fidelityLabel} · Dropped: ${snapshot.droppedFrames} · " +
+                        "Stalls Killed: ${snapshot.hedgedSaves}",
+                    color = Color(0xFFE8C06A),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+internal fun BoxScope.QualityResolutionSheet(
+    visible: Boolean,
+    player: ExoPlayer,
+    videos: List<Video>,
+    selectedVideoIndex: Int,
+    resolutionCap: ResolutionCap,
+    subtitlesEnabled: Boolean,
+    onClose: () -> Unit,
+    onSelectVideoSource: (Int, Video) -> Unit,
+    onSelectResolutionCap: (ResolutionCap) -> Unit,
+    onDisableSubtitles: () -> Unit,
+    onSelectSubtitleTrack: (String) -> Unit,
+    onSelectAudioTrack: (String) -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + scaleIn(
+            initialScale = 0.92f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium,
+            ),
+        ),
+        exit = fadeOut() + scaleOut(targetScale = 0.94f),
+        modifier = Modifier
+            .align(Alignment.CenterEnd)
+            .padding(end = 20.dp),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color(0xF509100F),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = "Quality & Resolution",
+                        color = Color(0xFF5EEAD4),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "✕",
+                        color = Color(0xFFA9C4BE),
+                        modifier = Modifier
+                            .clickable(onClick = onClose)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+                if (videos.size > 1) {
+                    Text(
+                        text = "STREAM SOURCE",
+                        color = Color(0xFF8FA8A2),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        videos.take(4).forEachIndexed { idx, video ->
+                            val active = idx == selectedVideoIndex
+                            JadeCinemaPill(
+                                label = video.quality.take(12).uppercase(),
+                                accent = if (active) PillAccent.GOLD else PillAccent.NEUTRAL,
+                                onClick = { onSelectVideoSource(idx, video) },
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "RESOLUTION CAP",
+                    color = Color(0xFF8FA8A2),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ResolutionCap.entries.forEach { cap ->
+                        JadeCinemaPill(
+                            label = cap.badge.uppercase(),
+                            accent = if (resolutionCap == cap) PillAccent.JADE else PillAccent.NEUTRAL,
+                            onClick = { onSelectResolutionCap(cap) },
+                        )
+                    }
+                }
+                val audioTracks = TrackSelectorHelper.listMediaTracks(player, C.TRACK_TYPE_AUDIO)
+                if (audioTracks.size > 1) {
+                    Text(
+                        text = "AUDIO TRACK",
+                        color = Color(0xFF8FA8A2),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        audioTracks.take(4).forEach { track ->
+                            JadeCinemaPill(
+                                label = track.label.take(12).uppercase(),
+                                accent = if (track.isSelected) PillAccent.JADE else PillAccent.NEUTRAL,
+                                onClick = {
+                                    TrackSelectorHelper.selectMediaTrack(player, track)
+                                    onSelectAudioTrack(track.label)
+                                },
+                            )
+                        }
+                    }
+                }
+                val subTracks = TrackSelectorHelper.listMediaTracks(player, C.TRACK_TYPE_TEXT)
+                if (subTracks.isNotEmpty()) {
+                    Text(
+                        text = "SUBTITLES",
+                        color = Color(0xFF8FA8A2),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        JadeCinemaPill(
+                            label = "OFF",
+                            accent = if (!subtitlesEnabled) PillAccent.GOLD else PillAccent.NEUTRAL,
+                            onClick = onDisableSubtitles,
+                        )
+                        subTracks.take(3).forEach { track ->
+                            JadeCinemaPill(
+                                label = track.label.take(10).uppercase(),
+                                accent = if (subtitlesEnabled && track.isSelected) {
+                                    PillAccent.JADE
+                                } else {
+                                    PillAccent.NEUTRAL
+                                },
+                                onClick = {
+                                    TrackSelectorHelper.selectMediaTrack(player, track)
+                                    onSelectSubtitleTrack(track.label)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun BoxScope.EpisodeQuickSwitcherDrawer(
+    visible: Boolean,
+    episodes: List<Chapter>,
+    currentEpisodeId: Long?,
+    offlineTasks: Map<Long, OfflineDownloadTask>,
+    isEpisodeDownloaded: (Long) -> Boolean,
+    onClose: () -> Unit,
+    onSelectEpisode: (Chapter) -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInHorizontally(initialOffsetX = { it }),
+        exit = slideOutHorizontally(targetOffsetX = { it }),
+        modifier = Modifier.align(Alignment.CenterEnd),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(320.dp),
+            color = Color(0xF20D1214),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .padding(16.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Episodes (${episodes.size})",
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    TextButton(onClick = onClose) {
+                        Text("Close ✕", color = Color.White)
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(episodes, key = { it.id }) { ep ->
+                        val isCurrent = ep.id == currentEpisodeId
+                        val isOffline = offlineTasks[ep.id]?.status == OfflineDownloadStatus.COMPLETED ||
+                            isEpisodeDownloaded(ep.id)
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isCurrent) Color(0xFF0E513D) else Color(0xFF141C1F),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectEpisode(ep) },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = ep.name,
+                                    color = if (ep.read && !isCurrent) Color(0xFF889691) else Color.White,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (isOffline) {
+                                    Text(
+                                        text = "✓ Offline",
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
