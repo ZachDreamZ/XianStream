@@ -27,6 +27,7 @@ import eu.kanade.tachiyomi.ui.player.engine.IdmOfflineVideoDownloader
 import eu.kanade.tachiyomi.ui.player.engine.VideoCacheManager
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationPreferences
 import eu.kanade.tachiyomi.ui.player.engine.WatchProgressTracker
+import eu.kanade.tachiyomi.ui.player.engine.WatchStatsStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -437,6 +438,11 @@ class DonghuaPlayerViewModel(
         if (eval.shouldSyncTracker) {
             syncedEpisodeIds.add(episode.id)
         }
+        WatchStatsStore.recordSession(
+            context = context,
+            sessionDeltaMs = eval.clampedSessionDeltaMs,
+            completedEpisode = eval.shouldSyncTracker,
+        )
         val epIndex = episodeList.indexOfFirst { it.id == episode.id }
 
         viewModelScope.launch(Dispatchers.IO + NonCancellable) {

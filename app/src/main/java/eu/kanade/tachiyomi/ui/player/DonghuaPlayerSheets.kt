@@ -48,6 +48,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import eu.kanade.tachiyomi.source.model.Video
 import eu.kanade.tachiyomi.ui.player.engine.AbLoopState
 import eu.kanade.tachiyomi.ui.player.engine.CinemaAudioPreset
+import eu.kanade.tachiyomi.ui.player.engine.CinemaColorPreset
 import eu.kanade.tachiyomi.ui.player.engine.FidelityPreset
 import eu.kanade.tachiyomi.ui.player.engine.FpsPreferenceMode
 import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadStatus
@@ -79,6 +80,9 @@ internal fun BoxScope.CinemaSettingsSheet(
     fidelityPreset: FidelityPreset,
     audioPreset: CinemaAudioPreset,
     abLoopState: AbLoopState,
+    cinemaColorPreset: CinemaColorPreset,
+    dualSubLoaded: Boolean,
+    backgroundAudioEnabled: Boolean,
     audioSyncOffsetMs: Int,
     subtitleOffsetMs: Int,
     showDiagnosticsSheet: Boolean,
@@ -103,6 +107,13 @@ internal fun BoxScope.CinemaSettingsSheet(
     onStepSubtitleSync: (Int) -> Unit,
     onResetSubtitleSync: () -> Unit,
     onLoadExternalSubtitle: () -> Unit,
+    onSelectColorPreset: (CinemaColorPreset) -> Unit,
+    onLoadOrClearDualSub: () -> Unit,
+    onMarkOpStart: () -> Unit,
+    onMarkOpEnd: () -> Unit,
+    onMarkEdStart: () -> Unit,
+    onClearCustomMarkers: () -> Unit,
+    onToggleBackgroundAudio: () -> Unit,
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -482,6 +493,104 @@ internal fun BoxScope.CinemaSettingsSheet(
                         Text(
                             text = "+ Load Sub",
                             color = Color(0xFFE8C06A),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (dualSubLoaded) Color(0xDD0F6B50) else Color(0xFF142220),
+                        modifier = Modifier.clickable(onClick = onLoadOrClearDualSub),
+                    ) {
+                        Text(
+                            text = if (dualSubLoaded) "Dual: ON ✕" else "+ Dual Sub",
+                            color = if (dualSubLoaded) Color(0xFFE8C06A) else Color(0xFF5EEAD4),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    CinemaColorPreset.entries.forEach { preset ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (cinemaColorPreset == preset) Color(0xDD0F6B50) else Color(0xFF141C1F),
+                            modifier = Modifier.clickable { onSelectColorPreset(preset) },
+                        ) {
+                            Text(
+                                text = preset.badge,
+                                color = if (cinemaColorPreset == preset) Color(0xFFE8C06A) else Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFF141C1F),
+                        modifier = Modifier.clickable(onClick = onMarkOpStart),
+                    ) {
+                        Text(
+                            text = "OP Start",
+                            color = Color(0xFF5EEAD4),
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFF141C1F),
+                        modifier = Modifier.clickable(onClick = onMarkOpEnd),
+                    ) {
+                        Text(
+                            text = "OP End",
+                            color = Color(0xFF5EEAD4),
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFF141C1F),
+                        modifier = Modifier.clickable(onClick = onMarkEdStart),
+                    ) {
+                        Text(
+                            text = "ED Start",
+                            color = Color(0xFFE8C06A),
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFF141C1F),
+                        modifier = Modifier.clickable(onClick = onClearCustomMarkers),
+                    ) {
+                        Text(
+                            text = "Clear",
+                            color = Color(0xFFA9C4BE),
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (backgroundAudioEnabled) Color(0xDD0F6B50) else Color(0xFF141C1F),
+                        modifier = Modifier.clickable(onClick = onToggleBackgroundAudio),
+                    ) {
+                        Text(
+                            text = if (backgroundAudioEnabled) "Bg Audio: ON" else "Bg Audio: OFF",
+                            color = if (backgroundAudioEnabled) Color(0xFFE8C06A) else Color.White,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),

@@ -609,4 +609,71 @@ class XianStreamPlayerEngineTest {
         decoded?.preferredAudioLabel shouldBe "Chinese"
         decoded?.preferredSubtitleLabel shouldBe "English"
     }
+
+    @Test
+    fun `v6_3 color studio, dual subs, OP-ED markers, resilience guards, and watch stats work`() {
+        // 1. Cinema Color Studio GLSL shader & effect chaining
+        CinemaColorPreset.STANDARD.next() shouldBe CinemaColorPreset.XIANXIA_VIVID
+        CinemaColorPreset.SHADOW_LIFT.next() shouldBe CinemaColorPreset.STANDARD
+        CinemaColorPreset.fromOrdinalSafe(99) shouldBe CinemaColorPreset.STANDARD
+        val colorFx = CinemaColorEffect(shadowLift = 0.9f, contrast = 2.0f, saturation = 0.1f, warmth = -0.5f)
+        colorFx.clampedShadowLift shouldBe 0.35f
+        colorFx.clampedContrast shouldBe 1.40f
+        colorFx.clampedSaturation shouldBe 0.60f
+        colorFx.clampedWarmth shouldBe -0.15f
+        DonghuaFidelityEnhancer.buildEffects(FidelityPreset.ORIGINAL, CinemaColorPreset.XIANXIA_VIVID)
+            .any { it is CinemaColorEffect } shouldBe true
+        DonghuaFidelityEnhancer.buildEffects(FidelityPreset.ORIGINAL, CinemaColorPreset.STANDARD)
+            .isEmpty() shouldBe true
+
+        // 2. Dual-Language Subtitles SRT/VTT parsing & offset-aware binary search
+        val rawSubs = """
+            1
+            00:00:01,000 --> 00:00:03,500
+            <i>道友请留步</i>
+
+            2
+            00:00:05.000 --> 00:00:08.000
+            {\an8}Fellow Daoist, hold on!
+        """.trimIndent()
+        val cues = DualSubtitleController.parseSrtOrVtt(rawSubs)
+        cues.size shouldBe 2
+        DualSubtitleController.findActiveCueText(cues, 2_000L, offsetMs = 0) shouldBe "道友请留步"
+        DualSubtitleController.findActiveCueText(cues, 4_000L, offsetMs = 0) shouldBe null
+        DualSubtitleController.findActiveCueText(cues, 5_500L, offsetMs = 500) shouldBe "Fellow Daoist, hold on!"
+
+        // 3. Custom Per-Series OP/ED markers round-trip & LearnedOpWindow conversion
+        val markerProfile = SeriesWatchProfile(
+            mangaId = 99L,
+            customOpStartMs = 30_000L,
+            customOpEndMs = 115_000L,
+            customEdStartMs = 1_280_000L,
+        )
+        val markerDecoded = SeriesWatchProfileStore.deserialize(99L, SeriesWatchProfileStore.serialize(markerProfile))
+        markerDecoded?.toLearnedOpWindow() shouldBe LearnedOpWindow(startMs = 30_000L, skipSeconds = 85)
+        markerDecoded?.customEdStartMs shouldBe 1_280_000L
+
+        // 4. Playback Resilience Guards (Auto-Reconnect & Background Audio)
+        PlaybackResilienceController.shouldAutoReconnect(false, true, false, 3_000L) shouldBe true
+        PlaybackResilienceController.shouldAutoReconnect(false, true, false, 1_000L) shouldBe false
+        PlaybackResilienceController.shouldAutoReconnect(true, true, false, 5_000L) shouldBe false
+        PlaybackResilienceController.shouldPauseOnBackground(false, false) shouldBe true
+        PlaybackResilienceController.shouldPauseOnBackground(false, true) shouldBe false
+        PlaybackResilienceController.shouldPauseOnBackground(true, false) shouldBe false
+
+        // 5. Watch Stats & Cultivation Realm progression
+        val s0 = WatchStatsSnapshot()
+        val s1 = WatchStatsStore.applySession(s0, 6 * 3_600_000L, completedEpisode = true, todayIso = "2026-12-10")
+        s1.episodesCompleted shouldBe 1
+        s1.currentStreakDays shouldBe 1
+        // Session delta clamped safely at 4h per call
+        s1.totalWatchMs shouldBe 4 * 3_600_000L
+        s1.realm shouldBe CultivationRealm.QI_CONDENSATION
+
+        val s2 = WatchStatsStore.applySession(s1, 2 * 3_600_000L, completedEpisode = true, todayIso = "2026-12-11")
+        s2.currentStreakDays shouldBe 2
+        s2.episodesCompleted shouldBe 2
+        s2.realm shouldBe CultivationRealm.FOUNDATION
+        s2.formattedHours() shouldBe "6.0h"
+    }
 }

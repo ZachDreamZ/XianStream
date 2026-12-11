@@ -1,5 +1,16 @@
 # XianStream Release Notes
 
+## v6.3 — Smart Cinema Intelligence & Seamless Binge
+
+### Added
+- **Real-Time Cinema Color Studio (`CinemaColorEffect`)**: Added single-pass OpenGL ES color grading presets (`Standard`, `Xianxia Vivid`, `OLED Deep`, `Shadow Lift`) with luma-masked shadow lift for dark 3D donghua fights, chained seamlessly with `DeBand` + `CAS` and protected by `ThermalCasGuard`.
+- **Dual-Language Subtitles (`DualSubtitleController`)**: Added simultaneous secondary `.srt`/`.vtt` subtitle loading (`+ Dual Sub` in Cinema Settings) with live `O(log N)` cue syncing and `subtitleOffsetMs` alignment.
+- **Custom Per-Series OP/ED Marker Editor**: Added 1-tap `OP Start`, `OP End`, `ED Start`, and `Clear` controls in Cinema Settings persisted in `SeriesWatchProfileStore`, driving exact Jade OP / Gold ED seekbar shading and frame-accurate auto-skip per series.
+- **Resilient Playback Guards (`PlaybackResilienceController`)**: Added automatic stream reconnect when network drops and recovers, instant pause on Bluetooth/headphone disconnect (`ACTION_AUDIO_BECOMING_NOISY`), and a toggleable **Background Audio-Only Mode** (`Bg Audio: ON / OFF`).
+- **Watch Stats & Cultivation Realm Dashboard (`WatchStatsStore`)**: Added an Obsidian & Jade Cultivation Realm progression strip in the Library Home Hub tracking total watch hours, completed episodes, and daily binge streaks (*Qi Condensation → Immortal Ascension*).
+
+---
+
 ## v6.2 — Auto-Failover, Precision Sync Studio, De-Band Shader & Series Profiles
 
 ### Added

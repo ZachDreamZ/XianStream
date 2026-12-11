@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,6 +39,8 @@ import eu.kanade.presentation.manga.components.MangaCover
 import eu.kanade.tachiyomi.ui.player.engine.AiringScheduleDay
 import eu.kanade.tachiyomi.ui.player.engine.ContinueWatchingEntry
 import eu.kanade.tachiyomi.ui.player.engine.DonghuaScheduleHelper
+import eu.kanade.tachiyomi.ui.player.engine.WatchStatsSnapshot
+import eu.kanade.tachiyomi.ui.player.engine.WatchStatsStore
 import tachiyomi.domain.library.model.LibraryManga
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -54,6 +57,10 @@ fun DonghuaHomeHub(
     onContinueWatching: ((LibraryManga) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val watchStats = remember(allLibraryManga) {
+        WatchStatsStore.getSnapshot(context)
+    }
     val continueItems = remember(allLibraryManga) {
         DonghuaScheduleHelper.buildContinueWatchingList(allLibraryManga, limit = 8)
     }
@@ -76,6 +83,12 @@ fun DonghuaHomeHub(
             .padding(top = 6.dp, bottom = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (watchStats.totalWatchMs > 0L || watchStats.episodesCompleted > 0) {
+            CultivationRealmStrip(
+                stats = watchStats,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -313,6 +326,57 @@ private fun WeeklyAiringSchedulePanel(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CultivationRealmStrip(
+    stats: WatchStatsSnapshot,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFF0E1618),
+        border = BorderStroke(1.dp, Color(0x44E8C06A)),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stats.realm.title.uppercase(),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFE8C06A),
+                )
+                val streakPart = if (stats.currentStreakDays > 0) {
+                    " · ${stats.currentStreakDays}d streak"
+                } else {
+                    ""
+                }
+                Text(
+                    text = "${stats.formattedHours()} · ${stats.episodesCompleted} eps$streakPart",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFF5EEAD4),
+                )
+            }
+            LinearProgressIndicator(
+                progress = { stats.progressToNextRealm },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(2.dp)),
+                color = Color(0xFFE8C06A),
+                trackColor = Color(0x285EEAD4),
+            )
         }
     }
 }
