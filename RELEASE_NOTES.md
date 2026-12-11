@@ -1,5 +1,16 @@
 # XianStream Release Notes
 
+## v5.4.2 — Donghua & Episode UI Terminology Cleanup
+
+### Improved
+- **Complete Episode & Watching Terminology (`plurals.xml` & `strings.xml`)**: Replaced all remaining Mihon manga/chapter/reading copy across plurals, History, Library, and Settings:
+  - `Missing %1$s chapter(s)` → `Missing %1$s episode(s)`
+  - `%1$s chapter(s)` / `Next unread chapter(s)` / `Next chapter(s)` / `%1$d new chapter(s)` → `episode(s)` / `unwatched episode(s)`
+  - History timestamp `Ch. %1$s - %2$s` → `Ep. %1$s - %2$s`
+  - `Nothing read recently` → `Nothing watched recently`, `All read entries` → `All watched entries`, `read date` → `watch date`, `Publishing finished` → `Airing finished`, `Author` / `Artist` → `Studio` / `Creator`.
+
+---
+
 ## v5.4.1 — Device QA Fixes (Cinema Sheet & Up Next)
 
 ### Fixed
