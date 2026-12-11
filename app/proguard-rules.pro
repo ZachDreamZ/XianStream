@@ -1,4 +1,6 @@
 -dontobfuscate
+# Skip expensive multi-pass R8 bytecode optimization while keeping full class/resource shrinking
+-dontoptimize
 
 # Injekt reads the injected type from the generic superclass of its type tokens
 -keepattributes Signature
