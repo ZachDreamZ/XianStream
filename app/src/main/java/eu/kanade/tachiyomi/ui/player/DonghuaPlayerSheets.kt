@@ -176,12 +176,18 @@ internal fun BoxScope.CinemaSettingsSheet(
                             color = if (fidelityPreset == preset) Color(0xDD0F6B50) else Color(0xFF141C1F),
                             modifier = Modifier.clickable { onSelectFidelity(preset) },
                         ) {
-                            Text(
-                                text = "✨ ${preset.badge}",
-                                color = if (fidelityPreset == preset) Color(0xFFE8C06A) else Color.White,
-                                style = MaterialTheme.typography.labelSmall,
+                            Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            )
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                XianStreamIcon(icon = XsIcon.SPARKLE, size = 14.dp)
+                                Text(
+                                    text = preset.badge,
+                                    color = if (fidelityPreset == preset) Color(0xFFE8C06A) else Color.White,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
                         }
                     }
                 }
@@ -192,12 +198,18 @@ internal fun BoxScope.CinemaSettingsSheet(
                             color = if (audioPreset == preset) Color(0xDD0F6B50) else Color(0xFF141C1F),
                             modifier = Modifier.clickable { onSelectAudioPreset(preset) },
                         ) {
-                            Text(
-                                text = "🎧 ${preset.badge}",
-                                color = if (audioPreset == preset) Color(0xFFE8C06A) else Color.White,
-                                style = MaterialTheme.typography.labelSmall,
+                            Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            )
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                XianStreamIcon(icon = XsIcon.HEADPHONES, size = 14.dp)
+                                Text(
+                                    text = preset.badge,
+                                    color = if (audioPreset == preset) Color(0xFFE8C06A) else Color.White,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
                         }
                     }
                 }
@@ -211,40 +223,58 @@ internal fun BoxScope.CinemaSettingsSheet(
                         },
                         modifier = Modifier.clickable(onClick = onToggleAbLoop),
                     ) {
-                        Text(
-                            text = "🔁 ${PlaybackLoopController.formatBadge(abLoopState)}",
-                            color = if (abLoopState !is AbLoopState.Inactive) {
-                                Color(0xFFE8C06A)
-                            } else {
-                                Color(0xFF5EEAD4)
-                            },
-                            style = MaterialTheme.typography.labelSmall,
+                        Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            XianStreamIcon(icon = XsIcon.LOOP, size = 14.dp)
+                            Text(
+                                text = PlaybackLoopController.formatBadge(abLoopState),
+                                color = if (abLoopState !is AbLoopState.Inactive) {
+                                    Color(0xFFE8C06A)
+                                } else {
+                                    Color(0xFF5EEAD4)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
                     }
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = Color(0xFF141C1F),
                         modifier = Modifier.clickable(onClick = onCaptureFrame),
                     ) {
-                        Text(
-                            text = "📸 Frame",
-                            color = Color(0xFF5EEAD4),
-                            style = MaterialTheme.typography.labelSmall,
+                        Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            XianStreamIcon(icon = XsIcon.CAMERA, size = 14.dp)
+                            Text(
+                                text = "Frame",
+                                color = Color(0xFF5EEAD4),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
                     }
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = if (showDiagnosticsSheet) Color(0xDD0F6B50) else Color(0xFF141C1F),
                         modifier = Modifier.clickable(onClick = onToggleDiagnostics),
                     ) {
-                        Text(
-                            text = "📊 Stats",
-                            color = Color(0xFFE8C06A),
-                            style = MaterialTheme.typography.labelSmall,
+                        Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            XianStreamIcon(icon = XsIcon.STATS, size = 14.dp)
+                            Text(
+                                text = "Stats",
+                                color = Color(0xFFE8C06A),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
                     }
                 }
             }

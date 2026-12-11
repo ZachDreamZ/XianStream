@@ -32,11 +32,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -289,8 +286,8 @@ class DonghuaPlayerActivity : BaseActivity() {
         var isScrubbing by remember { mutableStateOf(false) }
         var scrubPositionMs by remember { mutableFloatStateOf(0f) }
 
-        // Gesture feedback banner (e.g. "☀ 72%", "🔊 85%", "⏩ +10s", "⚡ 2.0x Hold")
-        var gestureBanner by remember { mutableStateOf<String?>(null) }
+        // Gesture feedback banner with custom Nano Banana 3 icons
+        var gestureBanner by remember { mutableStateOf<GestureToast?>(null) }
         var brightnessLevel by remember {
             mutableFloatStateOf(
                 window.attributes.screenBrightness.takeIf { it > 0f } ?: 0.5f,
@@ -406,7 +403,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                             sleepPreset = SleepTimerPreset.OFF
                             sleepDeadlineMs = 0L
                             player.pause()
-                            gestureBanner = "🌙 Sleep Timer: Episode Finished"
+                            gestureBanner = GestureToast(XsIcon.MOON, "Sleep Timer: Episode Finished")
                         } else if (latestHasNextEpisode && latestAutoPlayNext) {
                             autoNextCountdown = 5
                         }
@@ -450,7 +447,10 @@ class DonghuaPlayerActivity : BaseActivity() {
             )
             DonghuaFidelityEnhancer.apply(player, resolution.effectivePreset)
             if (resolution.throttled && resolution.reason != null) {
-                gestureBanner = "🌡️ ${resolution.reason}: CAS → ${resolution.effectivePreset.badge}"
+                gestureBanner = GestureToast(
+                    XsIcon.THERMAL,
+                    "${resolution.reason}: CAS → ${resolution.effectivePreset.badge}",
+                )
             }
         }
 
@@ -489,7 +489,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                 undoSkipPositionMs = player.currentPosition
                 player.seekTo(targetMs)
                 val sourceTag = if (learnedOpWindow != null) "Learned" else "Auto"
-                gestureBanner = "⚡ $sourceTag-Skipped OP"
+                gestureBanner = GestureToast(XsIcon.BOLT, "$sourceTag-Skipped OP")
             }
         }
 
@@ -516,7 +516,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                     player.volume = 1.0f
                     sleepPreset = SleepTimerPreset.OFF
                     sleepDeadlineMs = 0L
-                    gestureBanner = "🌙 Sleep Timer Paused"
+                    gestureBanner = GestureToast(XsIcon.MOON, "Sleep Timer Paused")
                     break
                 }
                 player.volume = SmartSkipController.computeSleepFadeVolume(rem)
@@ -653,12 +653,12 @@ class DonghuaPlayerActivity : BaseActivity() {
                                 val isLeft = offset.x < size.width / 2f
                                 if (isLeft) {
                                     player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
-                                    gestureBanner = "⏪ -10s"
+                                    gestureBanner = GestureToast(XsIcon.REWIND, "-10s")
                                 } else {
                                     player.seekTo(
                                         (player.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L)),
                                     )
-                                    gestureBanner = "⏩ +10s"
+                                    gestureBanner = GestureToast(XsIcon.FORWARD, "+10s")
                                 }
                             }
                         },
@@ -677,7 +677,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                         onLongPress = {
                             if (!isLocked) {
                                 isLongPress2x = true
-                                gestureBanner = "⚡ 2.0x Hold"
+                                gestureBanner = GestureToast(XsIcon.BOLT, "2.0x Hold")
                             }
                         },
                     )
@@ -690,12 +690,12 @@ class DonghuaPlayerActivity : BaseActivity() {
                         if (isLeftHalf) {
                             brightnessLevel = (brightnessLevel + delta).coerceIn(0.05f, 1.0f)
                             setScreenBrightness(brightnessLevel)
-                            gestureBanner = "☀ ${(brightnessLevel * 100).toInt()}%"
+                            gestureBanner = GestureToast(XsIcon.BRIGHTNESS, "${(brightnessLevel * 100).toInt()}%")
                         } else {
                             volumeFraction = (volumeFraction + delta).coerceIn(0f, 1f)
                             val targetVol = (volumeFraction * maxVolume).toInt().coerceIn(0, maxVolume)
                             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
-                            gestureBanner = "🔊 ${(volumeFraction * 100).toInt()}%"
+                            gestureBanner = GestureToast(XsIcon.VOLUME, "${(volumeFraction * 100).toInt()}%")
                         }
                     }
                 },
@@ -802,7 +802,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                             val targetMs = (startPos + skipSec * 1000L)
                                 .coerceAtMost(durationMs.coerceAtLeast(0L))
                             player.seekTo(targetMs)
-                            gestureBanner = "SKIPPED OP +${skipSec}s · LEARNED"
+                            gestureBanner = GestureToast(XsIcon.FORWARD, "SKIPPED OP +${skipSec}s · LEARNED")
                         } else {
                             onNextEpisode()
                         }
@@ -851,7 +851,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                             val next = streamQualityMode.next()
                             streamQualityMode = next
                             TrackSelectorHelper.applyStreamQualityMode(player, next)
-                            gestureBanner = next.label.uppercase()
+                            gestureBanner = GestureToast(null, next.label.uppercase())
                         },
                     )
                     JadeDockDivider()
@@ -861,7 +861,10 @@ class DonghuaPlayerActivity : BaseActivity() {
                         onClick = {
                             autoSkipEnabled = !autoSkipEnabled
                             videoPrefs.autoSkipIntro.set(autoSkipEnabled)
-                            gestureBanner = if (autoSkipEnabled) "AUTO-SKIP OP · ON" else "AUTO-SKIP OP · OFF"
+                            gestureBanner = GestureToast(
+                                XsIcon.BOLT,
+                                if (autoSkipEnabled) "AUTO-SKIP OP · ON" else "AUTO-SKIP OP · OFF",
+                            )
                         },
                     )
                     JadeDockDivider()
@@ -885,9 +888,10 @@ class DonghuaPlayerActivity : BaseActivity() {
                             } else {
                                 0L
                             }
-                            gestureBanner = SmartSkipController
-                                .formatSleepCountdown(next, next.durationMs)
-                                .uppercase()
+                            gestureBanner = GestureToast(
+                                XsIcon.MOON,
+                                SmartSkipController.formatSleepCountdown(next, next.durationMs).uppercase(),
+                            )
                         },
                     )
                 }
@@ -906,13 +910,21 @@ class DonghuaPlayerActivity : BaseActivity() {
                     shape = RoundedCornerShape(20.dp),
                     color = Color(0xCC0D1214),
                 ) {
-                    Text(
-                        text = gestureBanner.orEmpty(),
-                        color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                    Row(
                         modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        gestureBanner?.icon?.let { icon ->
+                            XianStreamIcon(icon = icon, size = 18.dp)
+                        }
+                        Text(
+                            text = gestureBanner?.text.orEmpty(),
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
             }
 
@@ -933,7 +945,13 @@ class DonghuaPlayerActivity : BaseActivity() {
                         contentColor = MaterialTheme.colorScheme.onSecondary,
                     ),
                 ) {
-                    Text("🔓 Unlock Screen", fontWeight = FontWeight.Bold)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        XianStreamIcon(icon = XsIcon.UNLOCK, size = 18.dp)
+                        Text("Unlock Screen", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
 
@@ -953,7 +971,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                         val rewindTo = undoSkipPositionMs ?: return@JadeActionPill
                         undoSkipPositionMs = null
                         player.seekTo(rewindTo)
-                        gestureBanner = "REWOUND TO OP"
+                        gestureBanner = GestureToast(XsIcon.REWIND, "REWOUND TO OP")
                     },
                 )
             }
@@ -1004,7 +1022,13 @@ class DonghuaPlayerActivity : BaseActivity() {
                                     contentColor = MaterialTheme.colorScheme.onPrimary,
                                 ),
                             ) {
-                                Text("▶ Play Next")
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    XianStreamIcon(icon = XsIcon.PLAY, size = 14.dp)
+                                    Text("Play Next")
+                                }
                             }
                             OutlinedButton(onClick = { autoNextCountdown = 0 }) {
                                 Text("Cancel", color = Color.White)
@@ -1053,15 +1077,21 @@ class DonghuaPlayerActivity : BaseActivity() {
                     onOpenEpisodeDrawer = { showEpisodeDrawer = true },
                     onToggleSubtitles = {
                         subtitlesEnabled = !subtitlesEnabled
-                        gestureBanner = if (subtitlesEnabled) "CC Subtitles On" else "CC Subtitles Off"
+                        gestureBanner = GestureToast(
+                            null,
+                            if (subtitlesEnabled) "CC Subtitles On" else "CC Subtitles Off",
+                        )
                     },
                     onToggleAudioBoost = {
                         audioBoostEnabled = !audioBoostEnabled
-                        gestureBanner = if (audioBoostEnabled) "🔊 200% Boost On" else "🔊 Boost Off"
+                        gestureBanner = GestureToast(
+                            XsIcon.VOLUME,
+                            if (audioBoostEnabled) "200% Boost On" else "Boost Off",
+                        )
                     },
                     onCycleResizeMode = {
                         resizeModeIndex = (resizeModeIndex + 1) % RESIZE_MODES.size
-                        gestureBanner = "Aspect: ${RESIZE_MODES[resizeModeIndex].second}"
+                        gestureBanner = GestureToast(null, "Aspect: ${RESIZE_MODES[resizeModeIndex].second}")
                     },
                     onDownloadOffline = onDownloadOffline,
                     onPauseOfflineDownload = onPauseOfflineDownload,
@@ -1084,7 +1114,10 @@ class DonghuaPlayerActivity : BaseActivity() {
                         )
                         VideoOptimizationEngine.seekExact(player, target)
                         currentPositionMs = target
-                        gestureBanner = if (forward) "+1 Frame" else "-1 Frame"
+                        gestureBanner = GestureToast(
+                            if (forward) XsIcon.FORWARD else XsIcon.REWIND,
+                            if (forward) "+1 Frame" else "-1 Frame",
+                        )
                     },
                     onTelemetryClick = {
                         showDiagnosticsSheet = !showDiagnosticsSheet
@@ -1106,7 +1139,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                         player.seekTo(
                             (startPos + skipIntroSecState * 1000L).coerceAtMost(durationMs.coerceAtLeast(0L)),
                         )
-                        gestureBanner = "SKIPPED OP +${skipIntroSecState}s · LEARNED"
+                        gestureBanner = GestureToast(XsIcon.FORWARD, "SKIPPED OP +${skipIntroSecState}s · LEARNED")
                     },
                     onScrub = { value ->
                         isScrubbing = true
@@ -1137,17 +1170,20 @@ class DonghuaPlayerActivity : BaseActivity() {
                 onSelectSkipIntro = { sec ->
                     skipIntroSecState = sec
                     videoPrefs.skipIntroSeconds.set(sec)
-                    gestureBanner = "⏩ Skip OP set to ${sec}s"
+                    gestureBanner = GestureToast(XsIcon.FORWARD, "Skip OP set to ${sec}s")
                 },
                 onToggleSubtitleGold = {
                     subtitleGoldState = !subtitleGoldState
                     videoPrefs.subtitleGoldAccent.set(subtitleGoldState)
-                    gestureBanner = if (subtitleGoldState) "Subtitles: Jade Gold" else "Subtitles: White"
+                    gestureBanner = GestureToast(
+                        null,
+                        if (subtitleGoldState) "Subtitles: Jade Gold" else "Subtitles: White",
+                    )
                 },
                 onToggleAutoPlayNext = {
                     autoPlayNextEnabled = !autoPlayNextEnabled
                     videoPrefs.autoPlayNextEpisode.set(autoPlayNextEnabled)
-                    gestureBanner = if (autoPlayNextEnabled) "Up Next: ON" else "Up Next: OFF"
+                    gestureBanner = GestureToast(null, if (autoPlayNextEnabled) "Up Next: ON" else "Up Next: OFF")
                 },
                 onCycleSubtitleScale = {
                     val nextScale = when (subtitleScaleState) {
@@ -1158,7 +1194,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                     }
                     subtitleScaleState = nextScale
                     videoPrefs.subtitleScalePercent.set(nextScale)
-                    gestureBanner = "Sub Size: $nextScale%"
+                    gestureBanner = GestureToast(null, "Sub Size: $nextScale%")
                 },
                 onSelectFidelity = { preset ->
                     fidelityPreset = preset
@@ -1166,15 +1202,18 @@ class DonghuaPlayerActivity : BaseActivity() {
                     val res = ThermalCasGuard.resolveEffectivePreset(preset, thermalStatus, powerSaveActive)
                     val ok = DonghuaFidelityEnhancer.apply(player, res.effectivePreset)
                     gestureBanner = when {
-                        !ok -> "✨ Fidelity unsupported on this GPU"
-                        res.throttled && res.reason != null -> "🌡️ ${res.reason}: CAS → ${res.effectivePreset.badge}"
-                        else -> "✨ Fidelity: ${preset.label}"
+                        !ok -> GestureToast(XsIcon.SPARKLE, "Fidelity unsupported on this GPU")
+                        res.throttled && res.reason != null -> GestureToast(
+                            XsIcon.THERMAL,
+                            "${res.reason}: CAS → ${res.effectivePreset.badge}",
+                        )
+                        else -> GestureToast(XsIcon.SPARKLE, "Fidelity: ${preset.label}")
                     }
                 },
                 onSelectAudioPreset = { preset ->
                     audioPreset = preset
                     videoPrefs.cinemaAudioPreset.set(preset.ordinal)
-                    gestureBanner = "🎧 Audio DSP: ${preset.label}"
+                    gestureBanner = GestureToast(XsIcon.HEADPHONES, "Audio DSP: ${preset.label}")
                 },
                 onToggleAbLoop = {
                     val next = PlaybackLoopController.togglePoint(
@@ -1183,7 +1222,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                         durationMs,
                     )
                     abLoopState = next
-                    gestureBanner = PlaybackLoopController.formatBadge(next)
+                    gestureBanner = GestureToast(XsIcon.LOOP, PlaybackLoopController.formatBadge(next))
                 },
                 onCaptureFrame = {
                     showCinemaSettings = false
@@ -1195,7 +1234,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                         positionMs = player.currentPosition,
                         scope = lifecycleScope,
                     ) { _, msg ->
-                        gestureBanner = "📸 $msg"
+                        gestureBanner = GestureToast(XsIcon.CAMERA, msg)
                     }
                 },
                 onToggleDiagnostics = {
@@ -1213,7 +1252,8 @@ class DonghuaPlayerActivity : BaseActivity() {
                     .padding(start = 24.dp, bottom = 112.dp),
             ) {
                 JadeActionPill(
-                    label = "🔁 ${PlaybackLoopController.formatBadge(abLoopState)}",
+                    label = PlaybackLoopController.formatBadge(abLoopState),
+                    leadingIcon = XsIcon.LOOP,
                     goldRim = abLoopState is AbLoopState.Active,
                     onClick = {
                         val next = PlaybackLoopController.togglePoint(
@@ -1222,7 +1262,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                             durationMs,
                         )
                         abLoopState = next
-                        gestureBanner = PlaybackLoopController.formatBadge(next)
+                        gestureBanner = GestureToast(XsIcon.LOOP, PlaybackLoopController.formatBadge(next))
                     },
                 )
             }
@@ -1244,7 +1284,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                         val report = StreamDiagnosticsHelper.formatClipboardReport(diag)
                         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         cm.setPrimaryClip(ClipData.newPlainText("XianStream Telemetry", report))
-                        gestureBanner = "📋 Telemetry copied"
+                        gestureBanner = GestureToast(XsIcon.CLIPBOARD, "Telemetry copied")
                     },
                     onClose = { showDiagnosticsSheet = false },
                 )
@@ -1260,27 +1300,27 @@ class DonghuaPlayerActivity : BaseActivity() {
                 onClose = { showQualitySheet = false },
                 onSelectVideoSource = { idx, video ->
                     onSelectQuality(idx)
-                    gestureBanner = "SOURCE: ${video.quality}"
+                    gestureBanner = GestureToast(null, "SOURCE: ${video.quality}")
                     showQualitySheet = false
                 },
                 onSelectResolutionCap = { cap ->
                     resolutionCap = cap
                     TrackSelectorHelper.applyResolutionCap(player, cap)
-                    gestureBanner = "QUALITY: ${cap.label.uppercase()}"
+                    gestureBanner = GestureToast(null, "QUALITY: ${cap.label.uppercase()}")
                     showQualitySheet = false
                 },
                 onDisableSubtitles = {
                     subtitlesEnabled = false
-                    gestureBanner = "SUBTITLES: OFF"
+                    gestureBanner = GestureToast(null, "SUBTITLES: OFF")
                     showQualitySheet = false
                 },
                 onSelectSubtitleTrack = { label ->
                     subtitlesEnabled = true
-                    gestureBanner = "SUB: ${label.uppercase()}"
+                    gestureBanner = GestureToast(null, "SUB: ${label.uppercase()}")
                     showQualitySheet = false
                 },
                 onSelectAudioTrack = { label ->
-                    gestureBanner = "AUDIO: ${label.uppercase()}"
+                    gestureBanner = GestureToast(XsIcon.HEADPHONES, "AUDIO: ${label.uppercase()}")
                     showQualitySheet = false
                 },
             )

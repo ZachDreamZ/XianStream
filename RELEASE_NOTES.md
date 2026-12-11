@@ -1,13 +1,20 @@
 # XianStream Release Notes
 
-## v5.4.2 — Donghua & Episode UI Terminology Cleanup
+## v5.5 — Custom Nano Banana 3 Jade & Gold Icon Pack
 
-### Improved
-- **Complete Episode & Watching Terminology (`plurals.xml` & `strings.xml`)**: Replaced all remaining Mihon manga/chapter/reading copy across plurals, History, Library, and Settings:
-  - `Missing %1$s chapter(s)` → `Missing %1$s episode(s)`
-  - `%1$s chapter(s)` / `Next unread chapter(s)` / `Next chapter(s)` / `%1$d new chapter(s)` → `episode(s)` / `unwatched episode(s)`
-  - History timestamp `Ch. %1$s - %2$s` → `Ep. %1$s - %2$s`
-  - `Nothing read recently` → `Nothing watched recently`, `All read entries` → `All watched entries`, `read date` → `watch date`, `Publishing finished` → `Airing finished`, `Author` / `Artist` → `Studio` / `Creator`.
+### Added
+- **21 Bespoke Jade & Gold Glass Icons (`XianStreamIcons.kt`)**: Generated custom dark-mode transparent WebP icons in XianStream's frosted Jade-Emerald (`#5EEAD4`) & burnished Gold (`#E8C06A`) aesthetic, decoded once and cached in memory (`XianStreamIconCache`) with zero runtime bloat (45.1 KB total).
+- **Rich Icon Gesture Banner (`GestureToast`)**: Upgraded the player gesture feedback pill to render custom `XianStreamIcon` badges for brightness, volume/200% boost, thermal CAS guard, auto-skip OP, sleep timer, ±10s/±1f seek, A-B loop, and frame capture.
+
+### Changed
+- **Zero-Emoji Player HUD & Cinema Sheets**: Replaced every system emoji across `DonghuaPlayerControlsOverlay`, `DonghuaPlayerSheets`, `JadeCinemaPill`, `DonghuaPlayerActivity`, and `SettingsReaderScreen` (Play, Pause, Prev, Next, Rewind, Forward, Bolt, Brightness, Volume, Lock, Unlock, Episodes, Download, Sparkle, Headphones, Loop, Camera, Stats, Moon, Thermal, and Clipboard).
+
+---
+
+## v5.4.2 — Donghua Terminology Cleanup
+
+### Changed
+- **Full Donghua & Episode Localization**: Replaced all remaining user-facing Mihon manga/chapter/reading strings across `strings.xml` and `plurals.xml` (`Missing %1$s episode(s)`, `Ep. %1$s - %2$s`, `Nothing watched recently`, `Airing finished`, `Studio`/`Creator`, `Watchlist`, `Watched`).
 
 ---
 
