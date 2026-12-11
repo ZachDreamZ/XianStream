@@ -1,5 +1,20 @@
 # XianStream Release Notes
 
+## v6.1 — Flagship Gesture & Cinema Immersion Suite
+
+### Added
+- **Unified Axis-Locked Swipe-to-Scrub**: Swipe horizontally anywhere on the video to scrub smoothly with a live Obsidian & Jade time/delta HUD (`04:12 / 24:00 · +0:35`) without interfering with left-side brightness or right-side volume drags.
+- **Two-Finger Pinch-to-Zoom**: Pinch out anywhere on the video to snap to **Fill Screen (Crop)** and pinch in to return to **Fit Screen**, with tactile haptic feedback.
+- **Accumulating Double-Tap Seek**: Rapid double-taps on the left/right side stack cleanly (`+10s → +20s → +30s`) with haptic ticks.
+- **Dual-Side Long-Press Hold Speed**: Long-press the **right half** for `2.0x Hold` fast-forward or the **left half** for **`0.5x Slow-Mo`** to admire 3D donghua fight choreography in slow motion.
+- **Live Cinema Status Strip**: Displays current clock, battery percentage, and speed-adjusted episode finish time (`21:18 · 84% · Ends 21:37`) right in the top HUD.
+- **Eye-Care Warm Amber Filter (`WarmFilterPreset`) & Timeline Bookmark Dots**: Added a 3-level late-night warm eye-care tint (`OFF / Warm / Deep Amber`) in Cinema Settings and golden Scene Bookmark markers directly on the video scrubber bar.
+
+### Improved
+- **Unobtrusive Playback (Skip OP & Screen Lock)**: Removed the persistent floating `SKIP OP` pill over the video (manual Skip OP remains neatly tucked inside the bottom controls bar), and added **5-second auto-hide** to the Screen Lock pill (hides 5s after locking whether playing or paused, reappears on tap, and auto-hides again after 5s).
+
+---
+
 ## v6.0 — Flagship Donghua Cinema Suite
 
 ### Added

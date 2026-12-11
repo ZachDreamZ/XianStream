@@ -469,4 +469,47 @@ class XianStreamPlayerEngineTest {
         TrackSelectorHelper.nextSubtitlePaddingPercent(20) shouldBe 5
         TrackSelectorHelper.nextSubtitlePaddingPercent(5) shouldBe 8
     }
+
+    @Test
+    fun `v6_1 PlayerGestureHelper locks drag axis, accumulates double-tap, and computes speed-adjusted finish clock`() {
+        // Axis lock prevents horizontal/vertical gesture crosstalk
+        PlayerGestureHelper.lockDragAxis(10f, 8f, 100f, 1000f) shouldBe DragGestureAxis.NONE
+        PlayerGestureHelper.lockDragAxis(40f, 10f, 100f, 1000f) shouldBe DragGestureAxis.HORIZONTAL_SEEK
+        PlayerGestureHelper.lockDragAxis(10f, -45f, 200f, 1000f) shouldBe DragGestureAxis.LEFT_BRIGHTNESS
+        PlayerGestureHelper.lockDragAxis(10f, 45f, 800f, 1000f) shouldBe DragGestureAxis.RIGHT_VOLUME
+
+        // Horizontal swipe seek: half-screen right adds +45s, clamped cleanly to duration
+        PlayerGestureHelper.computeHorizontalSeekTargetMs(60_000L, 500f, 1000f, 300_000L) shouldBe 105_000L
+        PlayerGestureHelper.computeHorizontalSeekTargetMs(10_000L, -500f, 1000f, 300_000L) shouldBe 0L
+
+        // Accumulating double-tap stacks within 850ms and resets on direction change or expiry
+        val t1 = PlayerGestureHelper.computeAccumulatedDoubleTapMs(0L, 0L, 1_000L, isForward = true)
+        t1 shouldBe 10_000L
+        val t2 = PlayerGestureHelper.computeAccumulatedDoubleTapMs(t1, 1_000L, 1_400L, isForward = true)
+        t2 shouldBe 20_000L
+        val t3 = PlayerGestureHelper.computeAccumulatedDoubleTapMs(t2, 1_400L, 1_600L, isForward = false)
+        t3 shouldBe -10_000L
+        val t4 = PlayerGestureHelper.computeAccumulatedDoubleTapMs(t2, 1_400L, 3_000L, isForward = true)
+        t4 shouldBe 10_000L
+
+        // Dual-side long-press hold speed
+        PlayerGestureHelper.resolveLongPressHoldSpeed(isLeftHalf = true) shouldBe (0.5f to "0.5x Slow-Mo")
+        PlayerGestureHelper.resolveLongPressHoldSpeed(isLeftHalf = false) shouldBe (2.0f to "2.0x Hold")
+
+        // Warm Eye-Care filter cycles cleanly
+        WarmFilterPreset.OFF.next() shouldBe WarmFilterPreset.WARM_EYE_CARE
+        WarmFilterPreset.WARM_EYE_CARE.next() shouldBe WarmFilterPreset.AMBER_NIGHT
+        WarmFilterPreset.AMBER_NIGHT.next() shouldBe WarmFilterPreset.OFF
+        WarmFilterPreset.fromOrdinalSafe(99) shouldBe WarmFilterPreset.OFF
+
+        // Live status strip adjusts episode finish clock for 2.0x playback speed
+        val baseMs = Instant.parse("2026-12-11T13:00:00Z").toEpochMilliseconds()
+        PlayerGestureHelper.formatLiveStatusStrip(
+            nowEpochMs = baseMs,
+            batteryPercent = 84,
+            remainingMs = 20 * 60_000L,
+            playbackSpeed = 2.0f,
+            zoneId = ZoneOffset.UTC,
+        ) shouldBe "13:00 · 84% · Ends 13:10"
+    }
 }

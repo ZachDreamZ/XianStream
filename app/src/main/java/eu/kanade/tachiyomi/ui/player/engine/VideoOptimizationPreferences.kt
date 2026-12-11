@@ -84,6 +84,10 @@ class VideoOptimizationPreferences(
     val nightDimmerPercent: Preference<Int> =
         preferenceStore.getInt("video_night_dimmer_percent", 0)
 
+    /** Eye-care warm color temperature overlay ordinal (0 = Off, 1 = Warm, 2 = Deep Amber) */
+    val warmFilterPreset: Preference<Int> =
+        preferenceStore.getInt("video_warm_filter_preset", WarmFilterPreset.OFF.ordinal)
+
     /** Automatically start the next episode after a 5-second Up Next countdown */
     val autoPlayNextEpisode: Preference<Boolean> =
         preferenceStore.getBoolean("video_auto_play_next_episode", true)

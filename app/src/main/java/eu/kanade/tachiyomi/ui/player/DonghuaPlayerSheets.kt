@@ -55,6 +55,7 @@ import eu.kanade.tachiyomi.ui.player.engine.SceneBookmark
 import eu.kanade.tachiyomi.ui.player.engine.StreamDiagnosticsSnapshot
 import eu.kanade.tachiyomi.ui.player.engine.SubtitleEdgeStyle
 import eu.kanade.tachiyomi.ui.player.engine.TrackSelectorHelper
+import eu.kanade.tachiyomi.ui.player.engine.WarmFilterPreset
 import tachiyomi.domain.chapter.model.Chapter
 import java.util.Locale
 
@@ -68,6 +69,7 @@ internal fun BoxScope.CinemaSettingsSheet(
     subtitleEdgeStyle: SubtitleEdgeStyle,
     subtitleBottomPaddingPct: Int,
     nightDimmerPercent: Int,
+    warmFilterPreset: WarmFilterPreset,
     isCastActive: Boolean,
     fidelityPreset: FidelityPreset,
     audioPreset: CinemaAudioPreset,
@@ -81,6 +83,7 @@ internal fun BoxScope.CinemaSettingsSheet(
     onCycleSubtitleEdgeStyle: () -> Unit,
     onCycleSubtitlePadding: () -> Unit,
     onCycleNightDimmer: () -> Unit,
+    onCycleWarmFilter: () -> Unit,
     onAddSceneBookmark: () -> Unit,
     onCastToTv: () -> Unit,
     onSelectFidelity: (FidelityPreset) -> Unit,
@@ -330,15 +333,31 @@ internal fun BoxScope.CinemaSettingsSheet(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
+                        color = if (warmFilterPreset != WarmFilterPreset.OFF) {
+                            Color(0xDD0F6B50)
+                        } else {
+                            Color(0xFF141C1F)
+                        },
+                        modifier = Modifier.clickable(onClick = onCycleWarmFilter),
+                    ) {
+                        Text(
+                            text = warmFilterPreset.badge,
+                            color = if (warmFilterPreset != WarmFilterPreset.OFF) Color(0xFFE8C06A) else Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
                         color = Color(0xFF141C1F),
                         modifier = Modifier.clickable(onClick = onAddSceneBookmark),
                     ) {
                         Text(
-                            text = "+ Scene Mark",
+                            text = "+ Mark",
                             color = Color(0xFF5EEAD4),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                         )
                     }
                     Surface(
@@ -347,11 +366,11 @@ internal fun BoxScope.CinemaSettingsSheet(
                         modifier = Modifier.clickable(onClick = onCastToTv),
                     ) {
                         Text(
-                            text = if (isCastActive) "Cast Proxy: ON" else "Cast / TV Proxy",
+                            text = if (isCastActive) "Cast: ON" else "Cast TV",
                             color = if (isCastActive) Color(0xFFE8C06A) else Color.White,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                         )
                     }
                 }

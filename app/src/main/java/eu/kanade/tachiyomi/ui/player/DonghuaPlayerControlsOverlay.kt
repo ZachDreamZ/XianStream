@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.ui.player
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -76,6 +78,8 @@ internal fun PlayerControlsOverlay(
     resizeLabel: String,
     videoFormatBadge: String?,
     fidelityBadge: String?,
+    liveStatusStrip: String,
+    sceneBookmarkFractions: List<Float>,
     telemetry: IdmStreamTelemetry,
     onBack: () -> Unit,
     onEnterPiP: () -> Unit,
@@ -257,30 +261,54 @@ internal fun PlayerControlsOverlay(
                 }
             }
 
-            // Live Animated Frosted-Glass Telemetry Pill
-            if (showTelemetry) {
-                val fmtPart = videoFormatBadge?.let { "$it · " }.orEmpty()
-                val fidelityPart = fidelityBadge?.let { " · $it" }.orEmpty()
-                val pillText = if (isPlayingOffline) {
-                    "${fmtPart}OFFLINE LOCAL · 0ms BUF$fidelityPart"
-                } else {
-                    val speedText = formatSpeed(telemetry.speedBytesPerSec)
-                    val qualityPart = if (losslessLocked) " · HI-FI" else ""
-                    val hedgePart = if (telemetry.hedgedSaves > 0) {
-                        " · ${telemetry.hedgedSaves} STALLS KILLED"
+            // Live Telemetry Pill + Clock / Battery / Finish-Time Strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 8.dp, top = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showTelemetry) {
+                    val fmtPart = videoFormatBadge?.let { "$it · " }.orEmpty()
+                    val fidelityPart = fidelityBadge?.let { " · $it" }.orEmpty()
+                    val pillText = if (isPlayingOffline) {
+                        "${fmtPart}OFFLINE LOCAL · 0ms BUF$fidelityPart"
                     } else {
-                        ""
+                        val speedText = formatSpeed(telemetry.speedBytesPerSec)
+                        val qualityPart = if (losslessLocked) " · HI-FI" else ""
+                        val hedgePart = if (telemetry.hedgedSaves > 0) {
+                            " · ${telemetry.hedgedSaves} STALLS KILLED"
+                        } else {
+                            ""
+                        }
+                        val conns = "${telemetry.activeConnections}/${telemetry.maxConnections}"
+                        "$fmtPart${telemetry.modeLabel} ($conns) · $speedText · " +
+                            "+${bufferedAheadSeconds}s$qualityPart$fidelityPart$hedgePart"
                     }
-                    val conns = "${telemetry.activeConnections}/${telemetry.maxConnections}"
-                    "$fmtPart${telemetry.modeLabel} ($conns) · $speedText · " +
-                        "+${bufferedAheadSeconds}s$qualityPart$fidelityPart$hedgePart"
+                    JadeLiveTelemetryPill(
+                        text = pillText,
+                        isActive = isPlayingOffline || telemetry.isIdmActive,
+                        onClick = onTelemetryClick,
+                    )
+                } else {
+                    Spacer(modifier = Modifier.width(1.dp))
                 }
-                JadeLiveTelemetryPill(
-                    text = pillText,
-                    isActive = isPlayingOffline || telemetry.isIdmActive,
-                    modifier = Modifier.padding(start = 12.dp, top = 2.dp),
-                    onClick = onTelemetryClick,
-                )
+                if (liveStatusStrip.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xAA09100F),
+                        border = BorderStroke(0.75.dp, Color(0x445EEAD4)),
+                    ) {
+                        Text(
+                            text = liveStatusStrip,
+                            color = Color(0xFFD5E6E2),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        )
+                    }
+                }
             }
         }
 
@@ -418,20 +446,43 @@ internal fun PlayerControlsOverlay(
                     color = Color.White,
                     style = MaterialTheme.typography.labelMedium,
                 )
-                Slider(
-                    value = currentPositionMs.toFloat().coerceIn(0f, durationMs.coerceAtLeast(1L).toFloat()),
-                    onValueChange = onScrub,
-                    onValueChangeFinished = onScrubFinished,
-                    valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
+                Box(
                     modifier = Modifier
                         .weight(1f)
                         .padding(horizontal = 12.dp),
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = Color(0x55FFFFFF),
-                    ),
-                )
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Slider(
+                        value = currentPositionMs.toFloat().coerceIn(0f, durationMs.coerceAtLeast(1L).toFloat()),
+                        onValueChange = onScrub,
+                        onValueChangeFinished = onScrubFinished,
+                        valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            inactiveTrackColor = Color(0x55FFFFFF),
+                        ),
+                    )
+                    if (sceneBookmarkFractions.isNotEmpty()) {
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(12.dp)
+                                .padding(horizontal = 10.dp),
+                        ) {
+                            val cy = size.height / 2f
+                            sceneBookmarkFractions.forEach { frac ->
+                                val x = (frac.coerceIn(0f, 1f)) * size.width
+                                drawCircle(
+                                    color = Color(0xFFE8C06A),
+                                    radius = 3.5.dp.toPx(),
+                                    center = Offset(x, cy),
+                                )
+                            }
+                        }
+                    }
+                }
                 Text(
                     text = formatTime(durationMs),
                     color = Color(0xFFBFCBC7),
