@@ -27,6 +27,18 @@
 
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
+    <!-- Least-privilege Android 11+ visibility for packaged XianStream extensions (avoids QUERY_ALL_PACKAGES) -->
+    <queries>
+        <package android:name="app.xianstream.extension.all.internetarchive" />
+        <package android:name="app.xianstream.extension.all.jellyfinemby" />
+        <package android:name="app.xianstream.extension.all.m3uplaylist" />
+        <package android:name="app.xianstream.extension.all.peertubeanimation" />
+        <package android:name="app.xianstream.extension.all.plexdonghua" />
+        <package android:name="app.xianstream.extension.all.rssvideofeed" />
+        <package android:name="app.xianstream.extension.all.webdavnas" />
+        <package android:name="app.xianstream.extension.all.youtubedonghua" />
+    </queries>
+
     <application
         android:name=".App"
         android:allowBackup="false"

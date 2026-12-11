@@ -1,9 +1,13 @@
-# Types extensions implement, extend or construct
+# Types extensions implement, extend or construct (including all Kotlin $DefaultImpls & VideoSource models)
+-keep class eu.kanade.tachiyomi.source.** { public protected *; }
+-keep interface eu.kanade.tachiyomi.source.** { public protected *; }
+-keep class eu.kanade.tachiyomi.source.**$DefaultImpls { public protected *; }
 -keep class eu.kanade.tachiyomi.source.Source { public protected *; }
 -keep class eu.kanade.tachiyomi.source.Source$DefaultImpls { public protected *; }
 -keep class eu.kanade.tachiyomi.source.CatalogueSource { public protected *; }
 -keep class eu.kanade.tachiyomi.source.CatalogueSource$DefaultImpls { public protected *; }
 -keep class eu.kanade.tachiyomi.source.ConfigurableSource { public protected *; }
+-keep class eu.kanade.tachiyomi.source.ConfigurableSource$DefaultImpls { public protected *; }
 -keep class eu.kanade.tachiyomi.source.SourceFactory { public protected *; }
 -keep class eu.kanade.tachiyomi.source.UnmeteredSource { public protected *; }
 -keep class eu.kanade.tachiyomi.source.model.Filter { public protected *; }
