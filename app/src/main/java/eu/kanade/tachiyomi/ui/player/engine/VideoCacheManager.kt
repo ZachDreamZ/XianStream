@@ -119,7 +119,11 @@ class VideoCacheManager(
                         val reqBuilder = Request.Builder()
                             .url(url)
                             .header("Range", "bytes=$offset-$end")
-                        video.headers?.forEach { (k, v) -> reqBuilder.header(k, v) }
+                        video.headers?.forEach { (k, v) ->
+                            if (!k.equals("Range", ignoreCase = true)) {
+                                reqBuilder.header(k, v)
+                            }
+                        }
                         videoOkHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
                             if (resp.code != 206) return@launch
                             val bytes = resp.body.bytes()

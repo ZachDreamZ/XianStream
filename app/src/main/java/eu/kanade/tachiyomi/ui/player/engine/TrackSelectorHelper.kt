@@ -221,11 +221,35 @@ object TrackSelectorHelper {
     }
 
     /**
-     * Applies 60 FPS / High-Refresh track & frame-rate pacing preferences to [ExoPlayer].
-     * If a 60fps video track exists in the current adaptive playlist and [mode] prioritizes 60fps,
-     * switches cleanly to the highest-FPS track matching the current height (never fails on 24/30fps streams).
+     * Pure selector for auto-picking a 60fps/HFR track without clobbering manual user track
+     * overrides or exceeding an active [maxAllowedHeight] resolution cap.
      */
-    fun applyFpsPreference(player: ExoPlayer, mode: FpsPreferenceMode) {
+    fun pickAutoHfrTrack(
+        tracks: List<VideoTrackOption>,
+        currentHeight: Int?,
+        hasManualVideoOverride: Boolean,
+        maxAllowedHeight: Int = Int.MAX_VALUE,
+    ): VideoTrackOption? {
+        if (hasManualVideoOverride) return null
+        val eligible = tracks.filter { it.frameRate >= 48f && it.height <= maxAllowedHeight }
+        if (eligible.isEmpty()) return null
+        return if (currentHeight != null && currentHeight <= maxAllowedHeight) {
+            eligible.firstOrNull { it.height == currentHeight } ?: eligible.firstOrNull()
+        } else {
+            eligible.firstOrNull()
+        }
+    }
+
+    /**
+     * Applies 60 FPS / High-Refresh track & frame-rate pacing preferences to [ExoPlayer].
+     * Respects manual user track overrides and any active [resolutionCap] so choosing a
+     * quality track or cap is never silently overwritten on `onTracksChanged`.
+     */
+    fun applyFpsPreference(
+        player: ExoPlayer,
+        mode: FpsPreferenceMode,
+        resolutionCap: ResolutionCap = ResolutionCap.AUTO,
+    ) {
         val strategy = when (mode) {
             FpsPreferenceMode.AUTO -> C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
             FpsPreferenceMode.SMOOTH_60, FpsPreferenceMode.HIGH_REFRESH -> C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
@@ -233,17 +257,16 @@ object TrackSelectorHelper {
         runCatching { player.setVideoChangeFrameRateStrategy(strategy) }
 
         if (mode == FpsPreferenceMode.SMOOTH_60 || mode == FpsPreferenceMode.HIGH_REFRESH) {
+            val hasManualOverride = player.trackSelectionParameters.overrides.values
+                .any { it.type == C.TRACK_TYPE_VIDEO }
             val tracks = listVideoTracks(player)
             val currentHeight = player.videoFormat?.height?.takeIf { it > 0 }
-            val hfrCandidate = tracks
-                .filter { it.frameRate >= 48f }
-                .let { hfr ->
-                    if (currentHeight != null) {
-                        hfr.firstOrNull { it.height == currentHeight } ?: hfr.firstOrNull()
-                    } else {
-                        hfr.firstOrNull()
-                    }
-                }
+            val hfrCandidate = pickAutoHfrTrack(
+                tracks = tracks,
+                currentHeight = currentHeight,
+                hasManualVideoOverride = hasManualOverride,
+                maxAllowedHeight = resolutionCap.maxHeight,
+            )
             if (hfrCandidate != null && !hfrCandidate.isSelected) {
                 selectVideoTrack(player, hfrCandidate)
             }

@@ -1,5 +1,22 @@
 # XianStream Release Notes
 
+## v6.3.1 — Empirical Player Stability & Bug-Fix Sweep
+
+### Fixed
+- **Crash Fix — Main-Thread ExoPlayer Reconnect Guard**: Dispatched `ConnectivityManager.NetworkCallback.onAvailable` onto `runOnUiThread` with an active-player guard so `player.isPlaying` is never accessed from Android's background `ConnectivityThread`.
+- **Crash Fix — Compose Recycled Bitmap Guard**: Removed manual `.recycle()` calls on Compose-observed `scrubPreviewBitmap` to eliminate `Canvas: trying to use a recycled bitmap` crashes during fast scrubbing or activity disposal.
+- **Quality & 60 FPS Override Conflict (`TrackSelectorHelper.pickAutoHfrTrack`)**: Stopped `applyFpsPreference` from overwriting manual video track selections or exceeding an active `ResolutionCap` whenever `onTracksChanged` fires.
+- **Mid-Scrub Controls Auto-Hide Lock**: Prevented controls from auto-hiding while `isScrubbing` is active, and added safety resets when controls hide or episodes change so the seekbar can never freeze permanently.
+- **Seekbar Snap-Back Flicker**: Updated `currentPositionMs` synchronously alongside `player.seekTo(...)` on scrub release, double-tap seek, ±10s buttons, and Skip OP.
+- **Gapless Next-Episode `mediaId` & Mirror Preservation**: Unified `PlaybackResilienceController.buildMediaId(...)` across active playback and preloaded next-episode queueing (including `subtitleOffsetMs`) and preserved the full `preloadedNextVideos` mirror list on gapless transitions.
+- **Pinch-to-Zoom vs. Drag Gesture Conflict**: Added a multi-touch guard (`isMultiTouchPinchingRef`) so two-finger pinch-to-fill/fit never triggers accidental seek, brightness, or volume drags.
+- **Startup GPU Shader Reset**: Aligned initial `lastAppliedEffectKey` with `ORIGINAL:STANDARD` to avoid a redundant `setVideoEffects(emptyList())` reset on every launch.
+- **Dual-Subtitle Top HUD Clearance**: Shifted dual-language secondary subtitle top padding dynamically when controls or gesture banners are visible.
+- **Android 14+ Receiver Compliance**: Registered `ACTION_AUDIO_BECOMING_NOISY` via `ContextCompat.registerReceiver(..., ContextCompat.RECEIVER_NOT_EXPORTED)`.
+- **Episode-Switch State Reset & Streaming Guards**: Reset duration/position/scrub state cleanly on episode changes, closed stale `opened` transfer state on `IdmMultiStreamDataSource` re-open, and guarded `Range` header overwrite in `VideoCacheManager.prebufferNextEpisode`.
+
+---
+
 ## v6.3 — Smart Cinema Intelligence & Seamless Binge
 
 ### Added

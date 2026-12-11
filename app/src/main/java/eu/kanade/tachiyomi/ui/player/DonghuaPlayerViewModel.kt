@@ -229,6 +229,10 @@ class DonghuaPlayerViewModel(
         val donghua = _state.value.donghua ?: return false
         if (nextEp.mangaId != donghua.id) return false
         val idx = episodeList.indexOfFirst { it.id == nextEp.id }
+        val restoredVideos = _state.value.preloadedNextVideos.ifEmpty { listOf(nextVid) }
+        val selectedIdx = restoredVideos.indexOfFirst {
+            (it.videoUrl ?: it.url) == (nextVid.videoUrl ?: nextVid.url)
+        }.coerceAtLeast(0)
         sessionStartMs = System.currentTimeMillis()
         prebufferedNextEpisodeId = null
         _state.update {
@@ -236,14 +240,15 @@ class DonghuaPlayerViewModel(
                 isLoading = false,
                 errorMessage = null,
                 currentEpisode = nextEp,
-                videos = listOf(nextVid),
-                selectedVideoIndex = 0,
+                videos = restoredVideos,
+                selectedVideoIndex = selectedIdx,
                 resumePositionMs = 0L,
                 hasPreviousEpisode = idx > 0,
                 hasNextEpisode = idx >= 0 && idx < episodeList.lastIndex,
                 isPlayingOffline = offlineDownloader.isDownloaded(nextEp.id),
                 preloadedNextEpisode = null,
                 preloadedNextVideo = null,
+                preloadedNextVideos = emptyList(),
             )
         }
         return true
@@ -263,19 +268,26 @@ class DonghuaPlayerViewModel(
 
         viewModelScope.launch(Dispatchers.IO) {
             val offlineNext = offlineDownloader.getDownloadedVideo(nextEpisode.id)
-            val nextVideo = offlineNext ?: (
+            val resolvedList = if (offlineNext != null) {
+                listOf(offlineNext)
+            } else {
                 connectionPreWarmer.getCachedVideos(nextEpisode.id)
                     ?: resolveVideosForEpisode(donghua, nextEpisode).also {
                         connectionPreWarmer.putCachedVideos(nextEpisode.id, it)
                     }
-                ).firstOrNull()
+            }
+            val nextVideo = resolvedList.firstOrNull()
             if (nextVideo != null) {
                 if (offlineNext == null && videoPrefs.nextEpisodePrebuffer.get()) {
                     videoCacheManager.prebufferNextEpisode(nextVideo, prebufferBytes = 24L * 1024L * 1024L)
                 }
                 _state.update { st ->
                     if (st.currentEpisode?.id == current.id) {
-                        st.copy(preloadedNextEpisode = nextEpisode, preloadedNextVideo = nextVideo)
+                        st.copy(
+                            preloadedNextEpisode = nextEpisode,
+                            preloadedNextVideo = nextVideo,
+                            preloadedNextVideos = resolvedList,
+                        )
                     } else {
                         st
                     }
@@ -524,6 +536,7 @@ class DonghuaPlayerViewModel(
         val isPlayingOffline: Boolean = false,
         val preloadedNextEpisode: Chapter? = null,
         val preloadedNextVideo: Video? = null,
+        val preloadedNextVideos: List<Video> = emptyList(),
         val errorMessage: String? = null,
     ) {
         val activeVideo: Video?

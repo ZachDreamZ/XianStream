@@ -113,6 +113,10 @@ class IdmMultiStreamDataSource(
         chunkJobs.values.forEach { it.cancel() }
         chunkJobs.clear()
         chunkMap.clear()
+        if (opened) {
+            opened = false
+            transferEnded()
+        }
 
         currentUri = dataSpec.uri
         currentUrl = dataSpec.uri.toString()
