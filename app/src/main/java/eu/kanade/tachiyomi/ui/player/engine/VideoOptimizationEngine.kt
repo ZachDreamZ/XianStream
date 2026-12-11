@@ -13,6 +13,8 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultAllocator
@@ -25,9 +27,9 @@ import okhttp3.Headers
  * Systems Optimizations:
  * - [IdmMultiStreamDataSource] v2 (parallel byte-range connections + hedged straggler-killer)
  * - [CacheDataSource] backed by 2–4 GB persistent LRU [SimpleCache]
- * - Zero-Buffer [DefaultLoadControl] (60s–240s buffer, 128 MB RAM budget, 1.0s fast start)
+ * - Zero-Buffer [DefaultLoadControl] (60s–240s buffer, 128 MB RAM budget, 1.2s fast start)
  * - Lossless Quality Lock [DefaultTrackSelector] (disables ABR resolution drops on slow links)
- * - Hardware async MediaCodec [DefaultRenderersFactory] (zero-copy 10-bit HDR passthrough)
+ * - Hardware async MediaCodec [DefaultRenderersFactory] + live Bluetooth A/V sync [ForwardingAudioSink]
  * - Instant keyframe seeking ([SeekParameters.CLOSEST_SYNC])
  * - High-performance Wi-Fi WakeLock ([C.WAKE_MODE_NETWORK]) so OS power-saving never throttles IDM sockets
  * - Automatic Audio Focus & Bluetooth Becoming-Noisy pause handling
@@ -41,6 +43,7 @@ object VideoOptimizationEngine {
         preferences: VideoOptimizationPreferences,
         headersProvider: () -> Headers? = { null },
         telemetryFlow: MutableStateFlow<IdmStreamTelemetry>? = null,
+        audioSyncOffsetMsProvider: () -> Int = { 0 },
     ): ExoPlayer {
         val appContext = context.applicationContext
         val maxBufferMs = preferences.maxBufferSeconds.get().coerceIn(30, 300) * 1000
@@ -74,8 +77,30 @@ object VideoOptimizationEngine {
             setParameters(paramsBuilder)
         }
 
-        // 3. Hardware-Accelerated RenderersFactory with async MediaCodec queueing
-        val renderersFactory = DefaultRenderersFactory(appContext).apply {
+        // 3. Hardware-Accelerated RenderersFactory with async MediaCodec queueing + live A/V sync offset
+        val renderersFactory = object : DefaultRenderersFactory(appContext) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink? {
+                val baseSink = super.buildAudioSink(
+                    context,
+                    enableFloatOutput,
+                    enableAudioTrackPlaybackParams,
+                ) ?: return null
+                return object : ForwardingAudioSink(baseSink) {
+                    override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
+                        val baseUs = super.getCurrentPositionUs(sourceEnded)
+                        val offsetMs = audioSyncOffsetMsProvider()
+                        if (baseUs == AudioSink.CURRENT_POSITION_NOT_SET || offsetMs == 0) {
+                            return baseUs
+                        }
+                        return (baseUs + offsetMs * 1_000L).coerceAtLeast(0L)
+                    }
+                }
+            }
+        }.apply {
             setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             setEnableDecoderFallback(true)
             if (preferences.hardwareAsyncDecoding.get()) {

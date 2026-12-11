@@ -9,13 +9,14 @@ import androidx.media3.exoplayer.ExoPlayer
 
 /**
  * Hardware GPU video fidelity profiles powered by Media3 [Effect] (OpenGL ES 2.0/3.0).
- * Combines 5-tap CAS Contrast-Adaptive Sharpening with micro-contrast & HSL tuning to lift
- * low-bitrate 360p/480p compression haze and restore crisp donghua lineart without CPU load.
+ * Combines 4-tap edge-preserving De-Banding & Dark-Scene Denoise with 5-tap CAS
+ * Contrast-Adaptive Sharpening, micro-contrast, and HSL tuning without CPU load.
  */
 enum class FidelityPreset(val label: String, val badge: String) {
     ORIGINAL("Original", "Orig"),
     CRISP_360P("Crisp 360p+", "Crisp"),
     CINEMA_VIVID("Cinema Vivid", "Vivid"),
+    DEBAND_CLEAN("De-Band Clean", "DeBand"),
     ;
 
     fun next(): FidelityPreset {
@@ -35,6 +36,7 @@ object DonghuaFidelityEnhancer {
     fun buildEffects(preset: FidelityPreset): List<Effect> = when (preset) {
         FidelityPreset.ORIGINAL -> emptyList()
         FidelityPreset.CRISP_360P -> listOf(
+            DebandDenoiseEffect(strength = 0.35f),
             CasSharpenEffect(sharpness = 0.55f),
             Contrast(0.08f),
             HslAdjustment.Builder()
@@ -42,12 +44,17 @@ object DonghuaFidelityEnhancer {
                 .build(),
         )
         FidelityPreset.CINEMA_VIVID -> listOf(
+            DebandDenoiseEffect(strength = 0.30f),
             CasSharpenEffect(sharpness = 0.35f),
             Contrast(0.14f),
             HslAdjustment.Builder()
                 .adjustSaturation(16f)
                 .adjustLightness(2f)
                 .build(),
+        )
+        FidelityPreset.DEBAND_CLEAN -> listOf(
+            DebandDenoiseEffect(strength = 0.70f),
+            CasSharpenEffect(sharpness = 0.25f),
         )
     }
 

@@ -9,7 +9,7 @@ import tachiyomi.core.common.preference.PreferenceStore
 /**
  * Video optimization & IDM v3 multi-connection streaming preferences for XianStream.
  * Replaces legacy manga image-optimization settings with zero-buffer video tuning,
- * Donghua OP/ED smart-skip, subtitle studio styling, 60 FPS smooth pacing, and offline binge management.
+ * Donghua OP/ED smart-skip, subtitle studio styling, 60 FPS smooth pacing, Bluetooth sync, and offline binge.
  */
 @Inject
 @SingleIn(AppScope::class)
@@ -92,11 +92,15 @@ class VideoOptimizationPreferences(
     val fpsPreferenceMode: Preference<Int> =
         preferenceStore.getInt("video_fps_preference_mode", FpsPreferenceMode.SMOOTH_60.ordinal)
 
+    /** Persisted Bluetooth / A-V lip-sync audio offset in milliseconds (-500 to +500 ms) */
+    val audioSyncOffsetMs: Preference<Int> =
+        preferenceStore.getInt("video_audio_sync_offset_ms", 0)
+
     /** Automatically start the next episode after a 5-second Up Next countdown */
     val autoPlayNextEpisode: Preference<Boolean> =
         preferenceStore.getBoolean("video_auto_play_next_episode", true)
 
-    /** GPU Video Fidelity preset ordinal (0 = Original, 1 = Crisp 360p+, 2 = Cinema Vivid) */
+    /** GPU Video Fidelity preset ordinal (0 = Original, 1 = Crisp 360p+, 2 = Cinema Vivid, 3 = De-Band Clean) */
     val videoFidelityPreset: Preference<Int> =
         preferenceStore.getInt("video_fidelity_preset", FidelityPreset.ORIGINAL.ordinal)
 
