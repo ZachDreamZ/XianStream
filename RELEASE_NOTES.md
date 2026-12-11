@@ -1,5 +1,16 @@
 # XianStream Release Notes
 
+## v6.3.2 — Unified Offline Video Downloader Fix (Detail Screen + IDM/HLS Engine)
+
+### Fixed
+- **Donghua Detail Screen & Updates Download Routing (`Downloader`, `DownloadManager`, `MangaViewModel`)**: Routed `VideoSource` episode downloads through `IdmOfflineVideoDownloader` instead of Mihon's manga image/CBZ pipeline (which previously spun, downloaded the video URL as an image, and failed with `Not a valid image`). Synced offline download checkmarks, live 0–100% progress, and deletion between the Detail Screen, Download Queue, and Player.
+- **Opaque HLS Proxy URL Detection (`OfflineDownloadHelpers.isHlsPlaylist`)**: Added 512-byte stream probing (`Content-Type` + `#EXTM3U` magic bytes) so HLS playlists without `.m3u8` in the URL are downloaded via the HLS engine instead of being saved as a 2 KB text file named `episode.mp4`.
+- **AES-128 Encrypted HLS & fMP4 (`#EXT-X-MAP`) Support**: Added full `AES-128-CBC` segment decryption (both explicit hex `IV=0x...` and RFC 8216 `#EXT-X-MEDIA-SEQUENCE` IVs) and `#EXT-X-MAP` init segment prepending (`episode.mp4`), with atomic `.part` → final file rename so interrupted merges never leave corrupt files.
+- **Strict Media Integrity & Truncated-Chunk Guards**: Rejected HTML/Cloudflare block pages, JSON errors, 0-byte/tiny `<4 KB` files, and truncated HTTP 206 chunks (automatically falling back to single-stream download or alternate mirrors when a host fails).
+- **Live Player Download Feedback**: Added `Queued...` and `Retry DL` states in the player top bar plus instant toast banners when an offline download completes or fails with a specific reason.
+
+---
+
 ## v6.3.1 — Empirical Player Stability & Bug-Fix Sweep
 
 ### Fixed
