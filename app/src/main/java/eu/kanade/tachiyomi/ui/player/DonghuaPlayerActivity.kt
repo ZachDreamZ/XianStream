@@ -149,7 +149,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                         persistCurrentProgress()
                         viewModel.playEpisode(ep)
                     },
-                    onSelectQuality = { viewModel.selectVideoQuality(it) },
+                    onSelectQuality = { idx, posMs -> viewModel.selectVideoQuality(idx, posMs) },
                     onSelectSpeed = { viewModel.setPlaybackSpeed(it) },
                     onDownloadOffline = { viewModel.downloadCurrentEpisodeOffline() },
                     onPauseOfflineDownload = { viewModel.pauseCurrentEpisodeDownload() },
@@ -158,6 +158,17 @@ class DonghuaPlayerActivity : BaseActivity() {
                     onTriggerNextPrebuffer = { viewModel.triggerNextEpisodePrebufferIfNeeded() },
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val newMangaId = intent.getLongExtra(DonghuaPlayerViewModel.EXTRA_MANGA_ID, -1L)
+        val newChapterId = intent.getLongExtra(DonghuaPlayerViewModel.EXTRA_CHAPTER_ID, -1L)
+        if (newMangaId > 0L) {
+            persistCurrentProgress()
+            viewModel.loadByIds(newMangaId, newChapterId)
         }
     }
 
@@ -252,7 +263,7 @@ class DonghuaPlayerActivity : BaseActivity() {
         onPreviousEpisode: () -> Unit,
         onNextEpisode: () -> Unit,
         onSelectEpisode: (Chapter) -> Unit,
-        onSelectQuality: (Int) -> Unit,
+        onSelectQuality: (Int, Long) -> Unit,
         onSelectSpeed: (Float) -> Unit,
         onDownloadOffline: () -> Unit,
         onPauseOfflineDownload: () -> Unit,
@@ -301,7 +312,8 @@ class DonghuaPlayerActivity : BaseActivity() {
 
         // Auto-play next episode countdown
         var autoNextCountdown by remember { mutableIntStateOf(0) }
-        var opSkippedForEpisode by remember(state.activeVideo) { mutableStateOf(false) }
+        val episodeKey = state.currentEpisode?.id
+        var opSkippedForEpisode by remember(episodeKey) { mutableStateOf(false) }
         var sleepPreset by remember { mutableStateOf(SleepTimerPreset.OFF) }
         var sleepDeadlineMs by remember { mutableLongStateOf(0L) }
         var sleepRemainingMs by remember { mutableLongStateOf(0L) }
@@ -331,18 +343,20 @@ class DonghuaPlayerActivity : BaseActivity() {
         var fidelityPreset by remember {
             mutableStateOf(FidelityPreset.fromOrdinalSafe(videoPrefs.videoFidelityPreset.get()))
         }
+        var lastAppliedEffectivePreset by remember { mutableStateOf(FidelityPreset.ORIGINAL) }
         var thermalStatus by remember { mutableIntStateOf(0) }
         var powerSaveActive by remember { mutableStateOf(false) }
         var audioPreset by remember {
             mutableStateOf(CinemaAudioPreset.fromOrdinalSafe(videoPrefs.cinemaAudioPreset.get()))
         }
         val latestAudioPreset by rememberUpdatedState(audioPreset)
-        var abLoopState by remember(state.activeVideo) { mutableStateOf<AbLoopState>(AbLoopState.Inactive) }
+        var abLoopState by remember(episodeKey) { mutableStateOf<AbLoopState>(AbLoopState.Inactive) }
         val latestAbLoopState by rememberUpdatedState(abLoopState)
         var showDiagnosticsSheet by remember { mutableStateOf(false) }
-        var droppedFrames by remember(state.activeVideo) { mutableIntStateOf(0) }
+        var droppedFrames by remember(episodeKey) { mutableIntStateOf(0) }
         val playerViewRef = remember { AtomicReference<WeakReference<PlayerView>?>(null) }
-        var detectedChapterOp by remember(state.activeVideo) { mutableStateOf<LearnedOpWindow?>(null) }
+        var detectedChapterOp by remember(episodeKey) { mutableStateOf<LearnedOpWindow?>(null) }
+        var detectedChapterEdStartMs by remember(episodeKey) { mutableStateOf<Long?>(null) }
         val learnedOpWindow = remember(state.donghua?.id, opSkippedForEpisode, detectedChapterOp) {
             SmartSkipController.getLearnedSeriesOp(this@DonghuaPlayerActivity, state.donghua?.id)
                 ?: detectedChapterOp
@@ -357,12 +371,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                 preferences = videoPrefs,
                 headersProvider = { activeHeadersRef.get() },
                 telemetryFlow = telemetryFlow,
-            ).also { built ->
-                val savedFidelity = FidelityPreset.fromOrdinalSafe(videoPrefs.videoFidelityPreset.get())
-                if (savedFidelity != FidelityPreset.ORIGINAL) {
-                    DonghuaFidelityEnhancer.apply(built, savedFidelity)
-                }
-            }
+            )
         }
 
         DisposableEffect(player) {
@@ -388,6 +397,9 @@ class DonghuaPlayerActivity : BaseActivity() {
                     val detected = ChapterMarkerSkipParser.extractFromMetadata(metadata)
                     if (detected.opWindow != null && detectedChapterOp == null) {
                         detectedChapterOp = detected.opWindow
+                    }
+                    if (detected.edStartMs != null && detectedChapterEdStartMs == null) {
+                        detectedChapterEdStartMs = detected.edStartMs
                     }
                 }
 
@@ -445,12 +457,17 @@ class DonghuaPlayerActivity : BaseActivity() {
                 thermalStatus = thermalStatus,
                 isPowerSaveMode = powerSaveActive,
             )
-            DonghuaFidelityEnhancer.apply(player, resolution.effectivePreset)
-            if (resolution.throttled && resolution.reason != null) {
-                gestureBanner = GestureToast(
-                    XsIcon.THERMAL,
-                    "${resolution.reason}: CAS → ${resolution.effectivePreset.badge}",
-                )
+            if (lastAppliedEffectivePreset != resolution.effectivePreset) {
+                val ok = DonghuaFidelityEnhancer.apply(player, resolution.effectivePreset)
+                lastAppliedEffectivePreset = if (ok) resolution.effectivePreset else FidelityPreset.ORIGINAL
+                if (!ok && resolution.effectivePreset != FidelityPreset.ORIGINAL) {
+                    gestureBanner = GestureToast(XsIcon.SPARKLE, "Fidelity unsupported on this GPU")
+                } else if (resolution.throttled && resolution.reason != null) {
+                    gestureBanner = GestureToast(
+                        XsIcon.THERMAL,
+                        "${resolution.reason}: CAS → ${resolution.effectivePreset.badge}",
+                    )
+                }
             }
         }
 
@@ -632,6 +649,9 @@ class DonghuaPlayerActivity : BaseActivity() {
         val currentResizeMode = RESIZE_MODES[resizeModeIndex % RESIZE_MODES.size]
         val currentEpisodeId = state.currentEpisode?.id
         val currentDownloadTask = currentEpisodeId?.let { offlineTasks[it] }
+        val latestAnySheetOpen by rememberUpdatedState(
+            showEpisodeDrawer || showCinemaSettings || showQualitySheet || showDiagnosticsSheet,
+        )
 
         Box(
             modifier = Modifier
@@ -649,7 +669,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                             }
                         },
                         onDoubleTap = { offset ->
-                            if (!isLocked) {
+                            if (!isLocked && !latestAnySheetOpen) {
                                 val isLeft = offset.x < size.width / 2f
                                 if (isLeft) {
                                     player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
@@ -663,7 +683,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                             }
                         },
                         onPress = {
-                            if (!isLocked) {
+                            if (!isLocked && !latestAnySheetOpen) {
                                 try {
                                     tryAwaitRelease()
                                 } finally {
@@ -675,7 +695,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                             }
                         },
                         onLongPress = {
-                            if (!isLocked) {
+                            if (!isLocked && !latestAnySheetOpen) {
                                 isLongPress2x = true
                                 gestureBanner = GestureToast(XsIcon.BOLT, "2.0x Hold")
                             }
@@ -684,7 +704,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                 }
                 .pointerInput(isLocked) {
                     detectVerticalDragGestures { change, dragAmount ->
-                        if (isLocked) return@detectVerticalDragGestures
+                        if (isLocked || latestAnySheetOpen) return@detectVerticalDragGestures
                         val delta = -dragAmount / (size.height.coerceAtLeast(1) * 0.8f)
                         val isLeftHalf = change.position.x < size.width / 2f
                         if (isLeftHalf) {
@@ -765,7 +785,12 @@ class DonghuaPlayerActivity : BaseActivity() {
                     SmartSkipController.shouldShowSkipOpPill(currentPositionMs, durationMs, opSkippedForEpisode)
             val showSkipEd =
                 !isLocked && !showSkipOp &&
-                    SmartSkipController.shouldShowSkipEdPill(currentPositionMs, durationMs, state.hasNextEpisode)
+                    SmartSkipController.shouldShowSkipEdPill(
+                        positionMs = currentPositionMs,
+                        durationMs = durationMs,
+                        hasNextEpisode = state.hasNextEpisode,
+                        detectedEdStartMs = detectedChapterEdStartMs,
+                    )
             AnimatedVisibility(
                 visible = showSkipOp || showSkipEd,
                 enter = fadeIn() + scaleIn(
@@ -850,6 +875,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                         onClick = {
                             val next = streamQualityMode.next()
                             streamQualityMode = next
+                            resolutionCap = TrackSelectorHelper.syncResolutionCapForMode(next)
                             TrackSelectorHelper.applyStreamQualityMode(player, next)
                             gestureBanner = GestureToast(null, next.label.uppercase())
                         },
@@ -1151,7 +1177,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                     },
                     onPreviousEpisode = onPreviousEpisode,
                     onNextEpisode = onNextEpisode,
-                    onSelectQuality = onSelectQuality,
+                    onSelectQuality = { idx -> onSelectQuality(idx, player.currentPosition.coerceAtLeast(0L)) },
                     onSelectSpeed = onSelectSpeed,
                 )
             }
@@ -1200,14 +1226,8 @@ class DonghuaPlayerActivity : BaseActivity() {
                     fidelityPreset = preset
                     videoPrefs.videoFidelityPreset.set(preset.ordinal)
                     val res = ThermalCasGuard.resolveEffectivePreset(preset, thermalStatus, powerSaveActive)
-                    val ok = DonghuaFidelityEnhancer.apply(player, res.effectivePreset)
-                    gestureBanner = when {
-                        !ok -> GestureToast(XsIcon.SPARKLE, "Fidelity unsupported on this GPU")
-                        res.throttled && res.reason != null -> GestureToast(
-                            XsIcon.THERMAL,
-                            "${res.reason}: CAS → ${res.effectivePreset.badge}",
-                        )
-                        else -> GestureToast(XsIcon.SPARKLE, "Fidelity: ${preset.label}")
+                    if (!res.throttled) {
+                        gestureBanner = GestureToast(XsIcon.SPARKLE, "Fidelity: ${preset.label}")
                     }
                 },
                 onSelectAudioPreset = { preset ->
@@ -1243,13 +1263,18 @@ class DonghuaPlayerActivity : BaseActivity() {
                 },
             )
 
+            val abLoopBottomPad = when {
+                undoSkipPositionMs != null -> if (controlsVisible) 168.dp else 84.dp
+                controlsVisible -> 112.dp
+                else -> 28.dp
+            }
             AnimatedVisibility(
                 visible = abLoopState !is AbLoopState.Inactive && !isLocked,
                 enter = fadeIn() + scaleIn(initialScale = 0.92f),
                 exit = fadeOut() + scaleOut(targetScale = 0.92f),
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(start = 24.dp, bottom = 112.dp),
+                    .padding(start = 24.dp, bottom = abLoopBottomPad),
             ) {
                 JadeActionPill(
                     label = PlaybackLoopController.formatBadge(abLoopState),
@@ -1299,12 +1324,13 @@ class DonghuaPlayerActivity : BaseActivity() {
                 subtitlesEnabled = subtitlesEnabled,
                 onClose = { showQualitySheet = false },
                 onSelectVideoSource = { idx, video ->
-                    onSelectQuality(idx)
+                    onSelectQuality(idx, player.currentPosition.coerceAtLeast(0L))
                     gestureBanner = GestureToast(null, "SOURCE: ${video.quality}")
                     showQualitySheet = false
                 },
                 onSelectResolutionCap = { cap ->
                     resolutionCap = cap
+                    streamQualityMode = TrackSelectorHelper.syncModeForResolutionCap(cap)
                     TrackSelectorHelper.applyResolutionCap(player, cap)
                     gestureBanner = GestureToast(null, "QUALITY: ${cap.label.uppercase()}")
                     showQualitySheet = false

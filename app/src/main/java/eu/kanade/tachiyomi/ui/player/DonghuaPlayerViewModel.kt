@@ -26,6 +26,10 @@ import eu.kanade.tachiyomi.ui.player.engine.VideoCacheManager
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationPreferences
 import eu.kanade.tachiyomi.ui.player.engine.WatchProgressTracker
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -91,15 +95,26 @@ class DonghuaPlayerViewModel(
     private var sessionStartMs: Long = System.currentTimeMillis()
     private var prebufferedNextEpisodeId: Long? = null
     private val syncedEpisodeIds = mutableSetOf<Long>()
+    private var loadEpisodeJob: Job? = null
 
     init {
-        loadInitial()
+        loadByIds(mangaId, initialChapterId)
     }
 
-    private fun loadInitial() {
-        viewModelScope.launch {
+    fun loadByIds(targetMangaId: Long, targetChapterId: Long) {
+        if (targetMangaId <= 0L) return
+        val currentState = _state.value
+        if (currentState.donghua?.id == targetMangaId &&
+            targetChapterId > 0L &&
+            currentState.currentEpisode?.id == targetChapterId &&
+            currentState.videos.isNotEmpty()
+        ) {
+            return
+        }
+        loadEpisodeJob?.cancel()
+        loadEpisodeJob = viewModelScope.launch {
             _state.update { it.copy(isLoading = true, errorMessage = null) }
-            val donghua = withContext(Dispatchers.IO) { getManga.await(mangaId) }
+            val donghua = withContext(Dispatchers.IO) { getManga.await(targetMangaId) }
             if (donghua == null) {
                 _state.update { it.copy(isLoading = false, errorMessage = "Donghua entry not found.") }
                 return@launch
@@ -112,7 +127,7 @@ class DonghuaPlayerViewModel(
             }
             episodeList = chapters
 
-            val targetEpisode = chapters.firstOrNull { it.id == initialChapterId }
+            val targetEpisode = chapters.firstOrNull { it.id == targetChapterId }
                 ?: chapters.firstOrNull { !it.read }
                 ?: chapters.firstOrNull()
 
@@ -138,14 +153,17 @@ class DonghuaPlayerViewModel(
         val currentIndex = episodeList.indexOfFirst { it.id == current.id }
         val nextEpisode = episodeList.getOrNull(currentIndex + offset) ?: return
         if (nextEpisode.mangaId != donghua.id) return
-        viewModelScope.launch {
+        loadEpisodeJob?.cancel()
+        loadEpisodeJob = viewModelScope.launch {
             loadEpisode(donghua, nextEpisode)
         }
     }
 
     fun playEpisode(episode: Chapter) {
         val donghua = _state.value.donghua ?: return
-        viewModelScope.launch {
+        if (episode.mangaId != donghua.id) return
+        loadEpisodeJob?.cancel()
+        loadEpisodeJob = viewModelScope.launch {
             loadEpisode(donghua, episode)
         }
     }
@@ -193,10 +211,15 @@ class DonghuaPlayerViewModel(
         }
     }
 
-    fun selectVideoQuality(index: Int) {
+    fun selectVideoQuality(index: Int, preservePositionMs: Long = -1L) {
         val videos = _state.value.videos
         if (index in videos.indices) {
-            _state.update { it.copy(selectedVideoIndex = index) }
+            _state.update {
+                it.copy(
+                    selectedVideoIndex = index,
+                    resumePositionMs = if (preservePositionMs >= 0L) preservePositionMs else it.resumePositionMs,
+                )
+            }
         }
     }
 
@@ -236,6 +259,7 @@ class DonghuaPlayerViewModel(
             }
         }
 
+        currentCoroutineContext().ensureActive()
         if (resolvedVideos.isEmpty()) {
             _state.update {
                 it.copy(
@@ -341,7 +365,7 @@ class DonghuaPlayerViewModel(
         }
         val epIndex = episodeList.indexOfFirst { it.id == episode.id }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + NonCancellable) {
             try {
                 updateChapter.await(
                     ChapterUpdate(episode.id) {

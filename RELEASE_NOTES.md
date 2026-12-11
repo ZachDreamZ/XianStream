@@ -1,5 +1,17 @@
 # XianStream Release Notes
 
+## v5.5.2 — Full-Sweep Reliability & Playback Bug-Fix Pass
+
+### Fixed
+- **Quality Switch Preserves Playback Position**: Switching stream sources in the Quality sheet or top bar now preserves `player.currentPosition` instead of resetting to the episode's initial resume timestamp, and episode-scoped states (`opSkippedForEpisode`, A-B loop, dropped frames, chapter markers) are keyed on `currentEpisode.id`.
+- **SingleTask PiP / Background `onNewIntent` Support**: Tapping a different episode from the library while `DonghuaPlayerActivity` is alive in Picture-in-Picture now loads the new episode cleanly via `onNewIntent()` and `ViewModel.loadByIds()`.
+- **Offline Download Service & Cancellation Hardening**: Guarded `OfflineDownloadService.onStartCommand()` with a single `collectorJob` to eliminate duplicate notification collectors, and made `IdmOfflineVideoDownloader.downloadSingleStream()` cooperatively cancellable so Pause/Delete immediately aborts the HTTP call and cleans up `.part` files.
+- **Episode Switch Race & Progress Persistence**: Cancelled stale in-flight `loadEpisode()` coroutines on rapid Prev/Next/Drawer taps and wrapped `saveWatchProgress()` DB + tracker sync writes in `NonCancellable` so rapid exits never drop progress.
+- **Non-IDM Fallback Headers & IDM Hedge Resilience**: Propagated `headersProvider` (`Referer`, `Cookie`, `Authorization`) into the fallback `OkHttpDataSource` when IDM Turbo is off, failed fast on closed-scope chunk launches in `IdmMultiStreamDataSource`, and cancelled losing primary workers when a hedged fetch wins.
+- **HUD & Shader Polish**: Eliminated double GPU shader rebuilds on startup/tap, blocked background double-tap/drag gestures while modal sheets are open, synchronized `StreamQualityMode` ↔ `ResolutionCap` badges, prevented A-B Loop / Undo Skip pill overlap, wired embedded `edStartMs` chapter markers into Skip ED, fixed `CustomM3uDonghuaSource` series details & `SelfHostedDonghuaSource` pagination, and locked all telemetry/capture formatters to `Locale.US`.
+
+---
+
 ## v5.5.1 — Manifest Security Hardening
 
 ### Changed
