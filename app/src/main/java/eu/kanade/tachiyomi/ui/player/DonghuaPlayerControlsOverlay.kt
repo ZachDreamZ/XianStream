@@ -168,11 +168,13 @@ internal fun PlayerControlsOverlay(
                 }
                 val dlLabel = when {
                     isCompletedOffline -> "Offline"
+                    downloadTask?.status == OfflineDownloadStatus.QUEUED -> "Queued..."
                     downloadTask?.status == OfflineDownloadStatus.DOWNLOADING -> {
                         val eta = if (downloadTask.etaSeconds > 0L) " · ${downloadTask.etaSeconds}s" else ""
                         "${downloadTask.progressPercent}% (${downloadTask.activeConnections}x$eta)"
                     }
                     downloadTask?.status == OfflineDownloadStatus.PAUSED -> "Resume DL"
+                    downloadTask?.status == OfflineDownloadStatus.FAILED -> "Retry DL"
                     else -> "Save Offline"
                 }
                 TextButton(
@@ -193,10 +195,10 @@ internal fun PlayerControlsOverlay(
                         }
                         Text(
                             text = dlLabel,
-                            color = if (isCompletedOffline) {
-                                MaterialTheme.colorScheme.tertiary
-                            } else {
-                                MaterialTheme.colorScheme.secondary
+                            color = when {
+                                isCompletedOffline -> MaterialTheme.colorScheme.tertiary
+                                downloadTask?.status == OfflineDownloadStatus.FAILED -> MaterialTheme.colorScheme.error
+                                else -> MaterialTheme.colorScheme.secondary
                             },
                             fontWeight = FontWeight.SemiBold,
                         )

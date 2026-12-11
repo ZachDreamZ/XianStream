@@ -12,8 +12,10 @@ import eu.kanade.tachiyomi.data.library.LibraryUpdateNotifier
 import eu.kanade.tachiyomi.data.notification.NotificationHandler
 import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.source.UnmeteredSource
+import eu.kanade.tachiyomi.source.VideoSource
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
+import eu.kanade.tachiyomi.ui.player.engine.IdmOfflineVideoDownloader
 import eu.kanade.tachiyomi.util.storage.DiskUtil
 import eu.kanade.tachiyomi.util.storage.DiskUtil.NOMEDIA_FILE
 import eu.kanade.tachiyomi.util.storage.saveTo
@@ -90,6 +92,7 @@ class Downloader(
     private val getTracks: GetTracks,
     private val store: DownloadStore,
     private val notifier: DownloadNotifier,
+    private val offlineDownloader: IdmOfflineVideoDownloader,
 ) {
     /**
      * Queue where active downloads are kept.
@@ -358,7 +361,8 @@ class Downloader(
         val source = sourceManager.get(manga.source) as? HttpSource ?: return false
         val wasEmpty = queueState.value.isEmpty()
         val chaptersToQueue = withContext(Dispatchers.IO) {
-            val downloadedChapterIds = provider.findDownloadedChapterIds(chapters, manga, source)
+            val downloadedChapterIds = provider.findDownloadedChapterIds(chapters, manga, source) +
+                offlineDownloader.listDownloadedEpisodeIds()
             val queuedChapterIds = queueState.value.mapTo(HashSet()) { it.chapter.id }
             chapters
                 // Filter out those already downloaded.
@@ -411,6 +415,11 @@ class Downloader(
      * @param pagesStarted completed once every page has a slot.
      */
     private suspend fun downloadChapter(download: Download, slots: Semaphore, pagesStarted: CompletableDeferred<Unit>) {
+        if (download.source is VideoSource) {
+            downloadVideoEpisode(download, pagesStarted)
+            return
+        }
+
         val mangaDir = provider.getMangaDir(download.manga.title, download.source).getOrElse { e ->
             download.status = Download.State.ERROR
             notifier.onError(e.message, download.chapter.name, download.manga.title, download.manga.id)
@@ -517,6 +526,55 @@ class Downloader(
             logcat(LogPriority.ERROR, error)
             download.status = Download.State.ERROR
             notifier.onError(error.message, download.chapter.name, download.manga.title, download.manga.id)
+        }
+    }
+
+    /**
+     * Downloads a donghua video episode via [IdmOfflineVideoDownloader] (IDM multi-connection
+     * or HLS with AES-128/fMP4 support) instead of Mihon's manga image/CBZ pipeline.
+     */
+    private suspend fun downloadVideoEpisode(download: Download, pagesStarted: CompletableDeferred<Unit>) {
+        if (offlineDownloader.isDownloaded(download.chapter.id)) {
+            download.status = Download.State.DOWNLOADED
+            pagesStarted.complete(Unit)
+            return
+        }
+
+        try {
+            val videoSource = download.source as VideoSource
+            val videos = videoSource.getVideoList(download.chapter.toSChapter())
+            if (videos.isEmpty()) {
+                throw Exception("No playable video streams found for ${download.chapter.name}")
+            }
+            val primaryUrl = videos.first().videoUrl ?: videos.first().url
+            val progressPage = Page(index = 0, url = primaryUrl, imageUrl = primaryUrl).apply {
+                status = Page.State.DownloadImage
+                progress = 0
+            }
+            download.pages = listOf(progressPage)
+            download.status = Download.State.DOWNLOADING
+
+            offlineDownloader.downloadEpisodeBlocking(
+                episodeId = download.chapter.id,
+                donghuaTitle = download.manga.title,
+                episodeName = download.chapter.name,
+                videos = videos,
+                onProgress = { pct ->
+                    progressPage.progress = pct.coerceIn(0, 100)
+                    notifier.onProgressChange(download)
+                },
+            )
+            progressPage.progress = 100
+            progressPage.status = Page.State.Ready
+            download.status = Download.State.DOWNLOADED
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            logcat(LogPriority.ERROR, error)
+            download.pages?.firstOrNull()?.status = Page.State.Error(error)
+            download.status = Download.State.ERROR
+            notifier.onError(error.message, download.chapter.name, download.manga.title, download.manga.id)
+        } finally {
+            pagesStarted.complete(Unit)
         }
     }
 

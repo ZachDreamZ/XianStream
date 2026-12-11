@@ -176,11 +176,14 @@ class DonghuaPlayerViewModel(
         val donghua = _state.value.donghua ?: return
         val episode = _state.value.currentEpisode ?: return
         val activeVideo = _state.value.activeVideo ?: return
+        val activeKey = activeVideo.videoUrl ?: activeVideo.url
+        val fallbacks = _state.value.videos.filter { (it.videoUrl ?: it.url) != activeKey }
         offlineDownloader.startDownload(
             episodeId = episode.id,
             donghuaTitle = donghua.title,
             episodeName = episode.name,
             video = activeVideo,
+            fallbackVideos = fallbacks,
         )
     }
 
@@ -217,6 +220,7 @@ class DonghuaPlayerViewModel(
                         donghuaTitle = donghua.title,
                         episodeName = ep.name,
                         video = video,
+                        fallbackVideos = vids.drop(1),
                     )
                 }
             }
