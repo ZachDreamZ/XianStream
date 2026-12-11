@@ -6,7 +6,10 @@ import mihon.gradle.getLatestCommitCount
 import mihon.gradle.getLatestCommitSha
 import mihon.gradle.getLatestCommitTime
 import mihon.gradle.tasks.ReplaceShortcutsPlaceholderTask
+import java.io.File
 import java.io.FileInputStream
+import java.security.KeyStore
+import java.security.MessageDigest
 import java.util.Properties
 
 plugins {
@@ -454,4 +457,89 @@ androidComponents {
         // Layout Inspector's Compose tree
         it.packaging.resources.excludes.add("META-INF/*.version")
     }
+}
+
+val verifyReleaseSigning = tasks.register("verifyReleaseSigning") {
+    val expectedSha256 = "2816e62fcb030110289a4b6e8d4f9803134d8f9337a58c75fdb0dd5013fa4d26"
+    val isCi = providers.environmentVariable("CI")
+        .map { it.equals("true", ignoreCase = true) }
+        .orElse(false)
+    val isGha = providers.environmentVariable("GITHUB_ACTIONS")
+        .map { it.equals("true", ignoreCase = true) }
+        .orElse(false)
+    val requireSigning = providers.gradleProperty("requirePersistentSigning")
+        .map { it.equals("true", ignoreCase = true) }
+        .orElse(false)
+    val allowCustomKeystore = providers.gradleProperty("allowCustomReleaseKeystore")
+        .map { it.equals("true", ignoreCase = true) }
+        .orElse(false)
+    val enforceSigning = isCi.zip(isGha) { ci, gha -> ci || gha }
+        .zip(requireSigning) { ciOrGha, explicit -> ciOrGha || explicit }
+    val injectedStoreFile = providers.gradleProperty("android.injected.signing.store.file")
+    val injectedStorePassword = providers.gradleProperty("android.injected.signing.store.password")
+    val injectedKeyAlias = providers.gradleProperty("android.injected.signing.key.alias")
+    val mihonRelease = providers.environmentVariable("MIHON_GITHUB_RELEASE")
+        .map { it.equals("true", ignoreCase = true) }
+        .orElse(false)
+    val envStoreFile = providers.environmentVariable("storeFile")
+    val envStorePassword = providers.environmentVariable("storePassword")
+    val envKeyAlias = providers.environmentVariable("keyAlias")
+    val ksPropsPath = keystorePropertiesFile.absolutePath
+
+    doLast {
+        if (!enforceSigning.get()) return@doLast
+
+        var storePath = injectedStoreFile.orNull
+        var storePass = injectedStorePassword.orNull
+        var alias = injectedKeyAlias.orNull
+
+        if (storePath.isNullOrBlank() && mihonRelease.get()) {
+            storePath = envStoreFile.orNull
+            storePass = envStorePassword.orNull
+            alias = envKeyAlias.orNull
+        }
+
+        val propsFile = File(ksPropsPath)
+        if (storePath.isNullOrBlank() && propsFile.exists()) {
+            val props = FileInputStream(propsFile).use { Properties().apply { load(it) } }
+            storePath = props.getProperty("storeFile")
+            storePass = props.getProperty("storePassword")
+            alias = props.getProperty("keyAlias")
+        }
+
+        if (storePath.isNullOrBlank() || storePass.isNullOrBlank() || alias.isNullOrBlank()) {
+            throw GradleException(
+                "Refusing to build an unsigned or ephemeral-debug-signed Release APK on CI. " +
+                    "Configure XIANSTREAM_APP_KEYSTORE_B64 signing secrets.",
+            )
+        }
+
+        val ksFile = File(storePath)
+        if (!ksFile.isFile || ksFile.length() == 0L) {
+            throw GradleException("Release signing keystore file is missing or empty: ${ksFile.absolutePath}")
+        }
+
+        val keyStore = KeyStore.getInstance(ksFile, storePass.toCharArray())
+        val resolvedAlias = keyStore.aliases().toList().firstOrNull { it.equals(alias, ignoreCase = true) }
+            ?: throw GradleException("Key alias '$alias' not found in release signing keystore.")
+        val cert = keyStore.getCertificate(resolvedAlias)
+            ?: throw GradleException("Certificate for alias '$resolvedAlias' not found in release keystore.")
+
+        val sha256 = MessageDigest.getInstance("SHA-256")
+            .digest(cert.encoded)
+            .joinToString("") { "%02x".format(it) }
+
+        if (!allowCustomKeystore.get() && !sha256.equals(expectedSha256, ignoreCase = true)) {
+            throw GradleException(
+                "Release keystore SHA-256 mismatch! Expected $expectedSha256 but got $sha256. " +
+                    "Refusing to publish an incompatible signature.",
+            )
+        }
+
+        logger.lifecycle("Verified XianStream persistent release signing keystore (SHA-256: $sha256).")
+    }
+}
+
+tasks.matching { it.name == "assembleRelease" || it.name == "bundleRelease" }.configureEach {
+    dependsOn(verifyReleaseSigning)
 }
