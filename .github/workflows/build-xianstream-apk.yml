@@ -116,10 +116,7 @@ jobs:
         with:
           tag_name: v0.21.3.${{ env.COMMIT_COUNT }}
           name: XianStream v0.21.3.${{ env.COMMIT_COUNT }}
-          body: |
-            Automated signed **Release** build of **XianStream** (`android:debuggable="false"`, R8-optimized, IDM v4 hedged engine, GPU CAS 360p+ sharpening, Quality/Audio/Subtitle Picker, EMUI-safe background downloads, and Jade & Ink glass HUD).
-
-            Tap **XianStream-arm64-v8a-release.apk** below (or use **Settings → About → Check for updates** inside XianStream) to update in place.
+          body_path: RELEASE_NOTES.md
           files: release-apks/XianStream-arm64-v8a-release.apk
           make_latest: true
           prerelease: false
