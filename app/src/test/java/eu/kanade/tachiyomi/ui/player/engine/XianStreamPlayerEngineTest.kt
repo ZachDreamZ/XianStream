@@ -676,4 +676,66 @@ class XianStreamPlayerEngineTest {
         s2.realm shouldBe CultivationRealm.FOUNDATION
         s2.formattedHours() shouldBe "6.0h"
     }
+
+    @Test
+    fun `v6_3_1 player bug-fix invariants prevent HFR quality clobber, scrub lock, mediaId drift, and HUD overlap`() {
+        // 1. pickAutoHfrTrack never overwrites a manual video track selection and obeys resolutionCap
+        val tracks = listOf(
+            VideoTrackOption(0, 0, 1920, 1080, 60f, 5_000_000, "1080p 60fps", false),
+            VideoTrackOption(0, 1, 1920, 1080, 30f, 3_500_000, "1080p", true),
+            VideoTrackOption(0, 2, 1280, 720, 60f, 2_500_000, "720p 60fps", false),
+            VideoTrackOption(0, 3, 854, 480, 30f, 900_000, "480p", false),
+        )
+        // Manual override active -> must return null so user's chosen track is never overwritten
+        TrackSelectorHelper.pickAutoHfrTrack(tracks, 1080, hasManualVideoOverride = true) shouldBe null
+        // Adaptive mode + no cap -> picks 1080p 60fps matching current height
+        TrackSelectorHelper.pickAutoHfrTrack(tracks, 1080, hasManualVideoOverride = false)?.height shouldBe 1080
+        // Adaptive mode + 720p cap -> picks 720p 60fps, never upgrades to 1080p 60fps
+        TrackSelectorHelper.pickAutoHfrTrack(
+            tracks,
+            1080,
+            hasManualVideoOverride = false,
+            maxAllowedHeight = ResolutionCap.HD_720P.maxHeight,
+        )?.height shouldBe 720
+        // Adaptive mode + 480p cap (no 480p 60fps track) -> returns null instead of breaking cap
+        TrackSelectorHelper.pickAutoHfrTrack(
+            tracks,
+            480,
+            hasManualVideoOverride = false,
+            maxAllowedHeight = ResolutionCap.SD_480P.maxHeight,
+        ) shouldBe null
+
+        // 2. Canonical MediaId matches between active playback and gapless preloaded next episode
+        val activeId = PlaybackResilienceController.buildMediaId(42L, "https://cdn/ep2.m3u8", -250, 0)
+        val preloadedId = PlaybackResilienceController.buildMediaId(42L, "https://cdn/ep2.m3u8", -250, 0)
+        activeId shouldBe preloadedId
+        activeId shouldBe "42:https://cdn/ep2.m3u8:-250:0"
+
+        // 3. Initial GPU shader effect key matches ORIGINAL + STANDARD to avoid startup reset
+        val startupKey = PlaybackResilienceController.buildEffectKey(
+            FidelityPreset.ORIGINAL.name,
+            CinemaColorPreset.STANDARD.name,
+        )
+        startupKey shouldBe "ORIGINAL:STANDARD"
+
+        // 4. Controls never auto-hide while the user is actively scrubbing the seekbar
+        PlaybackResilienceController.shouldAutoHideControls(
+            controlsVisible = true,
+            isPlaying = true,
+            anySheetOpen = false,
+            isScrubbing = true,
+        ) shouldBe false
+        PlaybackResilienceController.shouldAutoHideControls(
+            controlsVisible = true,
+            isPlaying = true,
+            anySheetOpen = false,
+            isScrubbing = false,
+        ) shouldBe true
+
+        // 5. Dual-language secondary subtitle clears top bar and gesture toast banner
+        PlaybackResilienceController.computeDualSubTopPaddingDp(false, false, false) shouldBe 14
+        PlaybackResilienceController.computeDualSubTopPaddingDp(true, false, false) shouldBe 96
+        PlaybackResilienceController.computeDualSubTopPaddingDp(true, false, true) shouldBe 104
+        PlaybackResilienceController.computeDualSubTopPaddingDp(true, true, false) shouldBe 14
+    }
 }
