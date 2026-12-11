@@ -3,7 +3,7 @@
 ## v5.4 — Performance, MediaSession & Release Hardening
 
 ### Added
-- **Media3 `MediaSession` (`PlayerMediaSessionController`)**: Native lock-screen playback controls, Bluetooth AVRCP play/pause/skip buttons, and smoother Picture-in-Picture handoffs.
+- **Native Android `MediaSession` (`PlayerMediaSessionController`)**: Lock-screen playback controls, Bluetooth AVRCP play/pause/rewind/fast-forward/seek buttons, and smoother Picture-in-Picture handoffs with zero extra library bloat.
 - **Thermal & Battery-Saver CAS Guard (`ThermalCasGuard`)**: Monitors Android 10+ thermal status and Battery Saver mode to automatically step down or bypass the 5-tap GLSL CAS sharpening shader when the device gets warm, preventing mid-episode frame drops.
 - **Fail-Closed Release Signing Guard (`verifyReleaseSigning`)**: Verifies the pinned persistent release keystore SHA-256 (`2816e62f...4d26`) before packaging any CI release APK so in-place updates never break.
 

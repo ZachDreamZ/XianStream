@@ -1,28 +1,126 @@
 package eu.kanade.tachiyomi.ui.player.engine
 
 import android.content.Context
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.session.MediaSession
 
 /**
- * Lifecycle-safe wrapper around Media3 [MediaSession] enabling lock-screen media controls,
- * Bluetooth AVRCP play/pause/skip buttons, and smoother Picture-in-Picture handoffs.
+ * Lifecycle-safe wrapper around Android's native [MediaSession] enabling lock-screen controls,
+ * Bluetooth AVRCP play/pause/seek buttons, and smoother Picture-in-Picture handoffs without
+ * pulling in legacy support-library transitive dependencies.
  */
 class PlayerMediaSessionController {
 
     private var session: MediaSession? = null
+    private var attachedPlayer: ExoPlayer? = null
+    private var playerListener: Player.Listener? = null
 
     fun attach(context: Context, player: ExoPlayer) {
         release()
-        session = runCatching {
-            MediaSession.Builder(context.applicationContext, player)
-                .setId("xianstream_${System.nanoTime()}")
+        try {
+            val mediaSession = MediaSession(context.applicationContext, SESSION_TAG).apply {
+                setCallback(
+                    object : MediaSession.Callback() {
+                        override fun onPlay() {
+                            player.play()
+                        }
+
+                        override fun onPause() {
+                            player.pause()
+                        }
+
+                        override fun onStop() {
+                            player.pause()
+                        }
+
+                        override fun onSeekTo(pos: Long) {
+                            player.seekTo(pos.coerceAtLeast(0L))
+                        }
+
+                        override fun onFastForward() {
+                            val dur = player.duration.coerceAtLeast(0L)
+                            player.seekTo((player.currentPosition + 10_000L).coerceAtMost(dur))
+                        }
+
+                        override fun onRewind() {
+                            player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
+                        }
+                    },
+                )
+                isActive = true
+            }
+            val listener = object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    syncState(mediaSession, player)
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    syncState(mediaSession, player)
+                }
+            }
+            player.addListener(listener)
+            session = mediaSession
+            attachedPlayer = player
+            playerListener = listener
+            syncState(mediaSession, player)
+        } catch (_: Throwable) {
+            release()
+        }
+    }
+
+    private fun syncState(mediaSession: MediaSession, player: ExoPlayer) {
+        try {
+            val state = when {
+                player.playbackState == Player.STATE_BUFFERING -> PlaybackState.STATE_BUFFERING
+                player.isPlaying -> PlaybackState.STATE_PLAYING
+                player.playbackState == Player.STATE_ENDED -> PlaybackState.STATE_STOPPED
+                else -> PlaybackState.STATE_PAUSED
+            }
+            val playbackState = PlaybackState.Builder()
+                .setActions(SUPPORTED_ACTIONS)
+                .setState(
+                    state,
+                    player.currentPosition.coerceAtLeast(0L),
+                    player.playbackParameters.speed,
+                )
                 .build()
-        }.getOrNull()
+            mediaSession.setPlaybackState(playbackState)
+        } catch (_: Throwable) {
+            // Ignore transient session state errors during teardown.
+        }
     }
 
     fun release() {
-        runCatching { session?.release() }
+        val listener = playerListener
+        if (listener != null) {
+            try {
+                attachedPlayer?.removeListener(listener)
+            } catch (_: Throwable) {
+                // Ignore cleanup errors.
+            }
+        }
+        playerListener = null
+        attachedPlayer = null
+        try {
+            session?.isActive = false
+            session?.release()
+        } catch (_: Throwable) {
+            // Ignore cleanup errors.
+        }
         session = null
+    }
+
+    private companion object {
+        const val SESSION_TAG = "XianStreamPlayerSession"
+        const val SUPPORTED_ACTIONS =
+            PlaybackState.ACTION_PLAY or
+                PlaybackState.ACTION_PAUSE or
+                PlaybackState.ACTION_PLAY_PAUSE or
+                PlaybackState.ACTION_STOP or
+                PlaybackState.ACTION_SEEK_TO or
+                PlaybackState.ACTION_FAST_FORWARD or
+                PlaybackState.ACTION_REWIND
     }
 }

@@ -28,27 +28,38 @@ class ThermalCasGuard(private val context: Context) {
 
     fun currentThermalStatus(): Int {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            runCatching { powerManager?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE }
-                .getOrDefault(PowerManager.THERMAL_STATUS_NONE)
+            try {
+                powerManager?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE
+            } catch (_: Throwable) {
+                PowerManager.THERMAL_STATUS_NONE
+            }
         } else {
             PowerManager.THERMAL_STATUS_NONE
         }
     }
 
-    fun isPowerSaveMode(): Boolean =
-        runCatching { powerManager?.isPowerSaveMode == true }.getOrDefault(false)
+    fun isPowerSaveMode(): Boolean = try {
+        powerManager?.isPowerSaveMode == true
+    } catch (_: Throwable) {
+        false
+    }
 
     fun start(listener: (thermalStatus: Int, isPowerSaveMode: Boolean) -> Unit) {
         release()
         onStateChanged = listener
         listener(currentThermalStatus(), isPowerSaveMode())
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && powerManager != null) {
+        val pm = powerManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && pm != null) {
             val tl = PowerManager.OnThermalStatusChangedListener { status ->
                 onStateChanged?.invoke(status, isPowerSaveMode())
             }
             thermalListener = tl
-            runCatching { powerManager.addThermalStatusListener(tl) }
+            try {
+                pm.addThermalStatusListener(tl)
+            } catch (_: Throwable) {
+                // Ignore if device denies thermal listener registration.
+            }
         }
 
         val receiver = object : BroadcastReceiver() {
@@ -59,25 +70,38 @@ class ThermalCasGuard(private val context: Context) {
             }
         }
         powerSaveReceiver = receiver
-        runCatching {
+        try {
             ContextCompat.registerReceiver(
                 context.applicationContext,
                 receiver,
                 IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
                 ContextCompat.RECEIVER_NOT_EXPORTED,
             )
+        } catch (_: Throwable) {
+            // Ignore receiver registration failure.
         }
     }
 
     fun release() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            thermalListener?.let { tl ->
-                runCatching { powerManager?.removeThermalStatusListener(tl) }
+        val pm = powerManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && pm != null) {
+            val tl = thermalListener
+            if (tl != null) {
+                try {
+                    pm.removeThermalStatusListener(tl)
+                } catch (_: Throwable) {
+                    // Ignore cleanup errors.
+                }
             }
         }
         thermalListener = null
-        powerSaveReceiver?.let { r ->
-            runCatching { context.applicationContext.unregisterReceiver(r) }
+        val receiver = powerSaveReceiver
+        if (receiver != null) {
+            try {
+                context.applicationContext.unregisterReceiver(receiver)
+            } catch (_: Throwable) {
+                // Ignore cleanup errors.
+            }
         }
         powerSaveReceiver = null
         onStateChanged = null
