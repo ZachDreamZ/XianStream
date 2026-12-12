@@ -279,17 +279,26 @@ class IdmOfflineVideoDownloader(
             var outputFile: File? = null
             for (candidate in videos) {
                 currentCoroutineContext().ensureActive()
-                val url = (candidate.videoUrl ?: candidate.url).trim()
-                if (url.isBlank()) continue
+                val rawUrl = (candidate.videoUrl ?: candidate.url).trim()
+                if (rawUrl.isBlank()) continue
                 try {
+                    var resolvedUrl = rawUrl
+                    var resolvedHeaders = candidate.headers
+                    if (WebViewStreamSniffer.isLikelyEmbedOrPageUrl(candidate)) {
+                        val sniffed = WebViewStreamSniffer.sniffStream(context, rawUrl, candidate.headers)
+                        if (sniffed != null) {
+                            resolvedUrl = sniffed.streamUrl
+                            resolvedHeaders = sniffed.headers ?: candidate.headers
+                        }
+                    }
                     // Download sidecar subtitles in parallel first (best-effort)
-                    downloadSubtitles(epDir, candidate.subtitleTracks, candidate.headers)
+                    downloadSubtitles(epDir, candidate.subtitleTracks, resolvedHeaders)
                     outputFile = downloadSingleCandidate(
                         episodeId = episodeId,
                         donghuaTitle = donghuaTitle,
                         episodeName = episodeName,
-                        url = url,
-                        headers = candidate.headers,
+                        url = resolvedUrl,
+                        headers = resolvedHeaders,
                         epDir = epDir,
                         onProgress = onProgress,
                     )

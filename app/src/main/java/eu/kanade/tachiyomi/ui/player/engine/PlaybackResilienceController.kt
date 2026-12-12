@@ -1,10 +1,10 @@
 package eu.kanade.tachiyomi.ui.player.engine
 
 /**
- * Pure decision helper for XianStream v6.3 resilient playback guards:
+ * Pure decision helper for XianStream v6.3–v6.5 resilient playback guards:
  * - Auto-reconnect when network drops mid-stream and recovers.
  * - Audio-becoming-noisy (Bluetooth/headphone disconnect) safety pause.
- * - Background audio-only playback persistence.
+ * - Background audio-only playback persistence & PiP aspect-ratio bounds.
  */
 object PlaybackResilienceController {
 
@@ -25,6 +25,20 @@ object PlaybackResilienceController {
         backgroundAudioEnabled: Boolean,
     ): Boolean {
         return !isInPictureInPictureMode && !backgroundAudioEnabled
+    }
+
+    /**
+     * Clamps video dimensions to Android Picture-in-Picture's allowed aspect ratio
+     * range `[0.4184, 2.39]` (returning `16 to 9` when dimensions are unavailable).
+     */
+    fun clampPipAspectRatio(videoWidth: Int, videoHeight: Int): Pair<Int, Int> {
+        if (videoWidth <= 0 || videoHeight <= 0) return 16 to 9
+        val ratio = videoWidth.toDouble() / videoHeight.toDouble()
+        return when {
+            ratio < 0.45 -> 9 to 20
+            ratio > 2.35 -> 235 to 100
+            else -> videoWidth to videoHeight
+        }
     }
 
     /**

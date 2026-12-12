@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.player.engine
 
 import android.content.Context
+import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import androidx.media3.common.Player
@@ -8,8 +9,8 @@ import androidx.media3.exoplayer.ExoPlayer
 
 /**
  * Lifecycle-safe wrapper around Android's native [MediaSession] enabling lock-screen controls,
- * Bluetooth AVRCP play/pause/seek buttons, and smoother Picture-in-Picture handoffs without
- * pulling in legacy support-library transitive dependencies.
+ * Bluetooth AVRCP play/pause/seek/next/prev buttons, metadata display, and smooth Picture-in-Picture
+ * handoffs without pulling in legacy support-library transitive dependencies.
  */
 class PlayerMediaSessionController {
 
@@ -17,7 +18,12 @@ class PlayerMediaSessionController {
     private var attachedPlayer: ExoPlayer? = null
     private var playerListener: Player.Listener? = null
 
-    fun attach(context: Context, player: ExoPlayer) {
+    fun attach(
+        context: Context,
+        player: ExoPlayer,
+        onSkipNext: (() -> Unit)? = null,
+        onSkipPrevious: (() -> Unit)? = null,
+    ) {
         release()
         try {
             val mediaSession = MediaSession(context.applicationContext, SESSION_TAG).apply {
@@ -47,6 +53,14 @@ class PlayerMediaSessionController {
                         override fun onRewind() {
                             player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
                         }
+
+                        override fun onSkipToNext() {
+                            onSkipNext?.invoke()
+                        }
+
+                        override fun onSkipToPrevious() {
+                            onSkipPrevious?.invoke()
+                        }
                     },
                 )
                 isActive = true
@@ -67,6 +81,27 @@ class PlayerMediaSessionController {
             syncState(mediaSession, player)
         } catch (_: Throwable) {
             release()
+        }
+    }
+
+    fun updateMetadata(
+        seriesTitle: String,
+        episodeTitle: String,
+        durationMs: Long,
+    ) {
+        val mediaSession = session ?: return
+        try {
+            val builder = MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, episodeTitle.ifBlank { seriesTitle })
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, episodeTitle.ifBlank { seriesTitle })
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, seriesTitle)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, seriesTitle)
+            if (durationMs > 0L) {
+                builder.putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs)
+            }
+            mediaSession.setMetadata(builder.build())
+        } catch (_: Throwable) {
+            // Ignore transient metadata update errors.
         }
     }
 
@@ -121,6 +156,8 @@ class PlayerMediaSessionController {
                 PlaybackState.ACTION_STOP or
                 PlaybackState.ACTION_SEEK_TO or
                 PlaybackState.ACTION_FAST_FORWARD or
-                PlaybackState.ACTION_REWIND
+                PlaybackState.ACTION_REWIND or
+                PlaybackState.ACTION_SKIP_TO_NEXT or
+                PlaybackState.ACTION_SKIP_TO_PREVIOUS
     }
 }
