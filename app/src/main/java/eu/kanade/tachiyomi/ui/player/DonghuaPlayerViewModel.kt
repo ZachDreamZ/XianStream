@@ -26,12 +26,12 @@ import eu.kanade.tachiyomi.ui.player.engine.AniSkipClient
 import eu.kanade.tachiyomi.ui.player.engine.ConnectionPreWarmer
 import eu.kanade.tachiyomi.ui.player.engine.CrossExtensionMirrorResolver
 import eu.kanade.tachiyomi.ui.player.engine.IdmOfflineVideoDownloader
-import eu.kanade.tachiyomi.ui.player.engine.WebViewStreamSniffer
 import eu.kanade.tachiyomi.ui.player.engine.LearnedOpWindow
 import eu.kanade.tachiyomi.ui.player.engine.VideoCacheManager
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationPreferences
 import eu.kanade.tachiyomi.ui.player.engine.WatchProgressTracker
 import eu.kanade.tachiyomi.ui.player.engine.WatchStatsStore
+import eu.kanade.tachiyomi.ui.player.engine.WebViewStreamSniffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -387,7 +387,7 @@ class DonghuaPlayerViewModel(
                 currentSourceId = donghua.source,
                 donghuaTitle = donghua.title,
                 episodeName = episode.name,
-                episodeNumber = episode.chapterNumber,
+                episodeNumber = episode.chapterNumber.toFloat(),
             )
             val fallbackVideos = matches.flatMap { it.videos }.map { vid ->
                 if (WebViewStreamSniffer.isLikelyEmbedOrPageUrl(vid)) {
@@ -482,7 +482,7 @@ class DonghuaPlayerViewModel(
                 currentSourceId = donghua.source,
                 donghuaTitle = donghua.title,
                 episodeName = episode.name,
-                episodeNumber = episode.chapterNumber,
+                episodeNumber = episode.chapterNumber.toFloat(),
             )
             if (crossMatches.isNotEmpty()) {
                 finalVideos = crossMatches.flatMap { it.videos }.map { vid ->
