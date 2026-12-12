@@ -22,8 +22,10 @@ import eu.kanade.tachiyomi.source.VideoSource
 import eu.kanade.tachiyomi.source.model.SubtitleTrack
 import eu.kanade.tachiyomi.source.model.Video
 import eu.kanade.tachiyomi.source.online.HttpSource
+import eu.kanade.tachiyomi.ui.player.engine.AniSkipClient
 import eu.kanade.tachiyomi.ui.player.engine.ConnectionPreWarmer
 import eu.kanade.tachiyomi.ui.player.engine.IdmOfflineVideoDownloader
+import eu.kanade.tachiyomi.ui.player.engine.LearnedOpWindow
 import eu.kanade.tachiyomi.ui.player.engine.VideoCacheManager
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationPreferences
 import eu.kanade.tachiyomi.ui.player.engine.WatchProgressTracker
@@ -52,6 +54,7 @@ import tachiyomi.domain.history.model.HistoryUpdate
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
+import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.source.local.LocalSource
 import tachiyomi.source.local.io.Format
 import tachiyomi.source.local.io.VideoFile
@@ -67,6 +70,7 @@ class DonghuaPlayerViewModel(
     private val updateChapter: UpdateChapter,
     private val upsertHistory: UpsertHistory,
     private val trackChapter: TrackChapter,
+    private val getTracks: GetTracks,
     private val videoCacheManager: VideoCacheManager,
     private val offlineDownloader: IdmOfflineVideoDownloader,
     private val connectionPreWarmer: ConnectionPreWarmer,
@@ -253,8 +257,11 @@ class DonghuaPlayerViewModel(
                 preloadedNextEpisode = null,
                 preloadedNextVideo = null,
                 preloadedNextVideos = emptyList(),
+                aniSkipOpWindow = null,
+                aniSkipEdStartMs = null,
             )
         }
+        _state.value.donghua?.id?.let { fetchAniSkipForEpisode(it, nextEp) }
         return true
     }
 
@@ -333,8 +340,11 @@ class DonghuaPlayerViewModel(
                 resumePositionMs = (episode.lastPageRead.coerceAtLeast(0)) * 1000L,
                 preloadedNextEpisode = null,
                 preloadedNextVideo = null,
+                aniSkipOpWindow = null,
+                aniSkipEdStartMs = null,
             )
         }
+        fetchAniSkipForEpisode(donghua.id, episode)
 
         // Priority 1: Play instantaneously from IDM Offline storage if already downloaded
         val offlineVideo = withContext(Dispatchers.IO) {
@@ -508,6 +518,33 @@ class DonghuaPlayerViewModel(
         }
     }
 
+    private fun fetchAniSkipForEpisode(mangaId: Long, episode: Chapter) {
+        val epNum = episode.chapterNumber.toInt()
+        if (epNum <= 0) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val malTrack = getTracks.await(mangaId).firstOrNull { it.trackerId == 1L && it.remoteId > 0L }
+                ?: return@launch
+            val skipTimes = AniSkipClient.fetchSkipTimes(
+                context = context,
+                malId = malTrack.remoteId,
+                episodeNumber = epNum,
+            )
+            if (!skipTimes.hasAny) return@launch
+            _state.update { st ->
+                if (st.currentEpisode?.id == episode.id) {
+                    st.copy(
+                        aniSkipOpWindow = skipTimes.op?.let {
+                            LearnedOpWindow(startMs = it.startMs, skipSeconds = it.durationSeconds)
+                        },
+                        aniSkipEdStartMs = skipTimes.ed?.startMs,
+                    )
+                } else {
+                    st
+                }
+            }
+        }
+    }
+
     private fun isUnmeteredWifi(): Boolean {
         return runCatching {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -541,6 +578,8 @@ class DonghuaPlayerViewModel(
         val preloadedNextEpisode: Chapter? = null,
         val preloadedNextVideo: Video? = null,
         val preloadedNextVideos: List<Video> = emptyList(),
+        val aniSkipOpWindow: LearnedOpWindow? = null,
+        val aniSkipEdStartMs: Long? = null,
         val errorMessage: String? = null,
     ) {
         val activeVideo: Video?
