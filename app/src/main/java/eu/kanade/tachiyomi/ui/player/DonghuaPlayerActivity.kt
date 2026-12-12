@@ -2428,9 +2428,21 @@ class DonghuaPlayerActivity : BaseActivity() {
             }
             val rawUri = sub.url.toUri()
             val finalUri = if (subtitleOffsetMs != 0 &&
-                (sub.url.startsWith("file:", ignoreCase = true) || sub.url.startsWith("content:", ignoreCase = true))
+                (
+                    sub.url.startsWith("file:", ignoreCase = true) ||
+                        sub.url.startsWith("content:", ignoreCase = true) ||
+                        sub.url.startsWith("http://", ignoreCase = true) ||
+                        sub.url.startsWith("https://", ignoreCase = true)
+                    )
             ) {
-                SyncOffsetController.writeShiftedSubtitleFile(this, rawUri, subtitleOffsetMs, ext) ?: rawUri
+                SyncOffsetController.writeShiftedSubtitleFile(
+                    context = this,
+                    sourceUri = rawUri,
+                    offsetMs = subtitleOffsetMs,
+                    extensionHint = ext,
+                    okHttpClient = appGraph.videoCacheManager.videoOkHttpClient,
+                    headers = video.headers,
+                ) ?: rawUri
             } else {
                 rawUri
             }
