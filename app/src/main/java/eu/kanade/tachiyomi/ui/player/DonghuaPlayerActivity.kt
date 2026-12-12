@@ -182,6 +182,7 @@ class DonghuaPlayerActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        exitedPlayer.set(false)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         enableEdgeToEdge()
         hideSystemBars()
@@ -250,6 +251,14 @@ class DonghuaPlayerActivity : BaseActivity() {
 
     override fun onPause() {
         super.onPause()
+        persistCurrentProgress()
+        if (PlaybackResilienceController.shouldPauseOnBackground(isInPictureInPictureMode, backgroundAudioEnabled)) {
+            exoPlayer?.pause()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
         persistCurrentProgress()
         if (PlaybackResilienceController.shouldPauseOnBackground(isInPictureInPictureMode, backgroundAudioEnabled)) {
             exoPlayer?.pause()
@@ -760,11 +769,9 @@ class DonghuaPlayerActivity : BaseActivity() {
                             }
                         }
                         failedMirrorIndices = updatedFailed
-                        viewModel.tryCrossExtensionFallback(player.currentPosition.coerceAtLeast(0L)) { ok, msg ->
+                        viewModel.tryCrossExtensionFallback(player.currentPosition.coerceAtLeast(0L)) { ok, _ ->
                             if (!ok) {
                                 hadNetworkErrorRef.set(true)
-                            } else {
-                                gestureBanner = GestureToast(XsIcon.BOLT, "Backup: $msg")
                             }
                         }
                     }
@@ -1067,9 +1074,10 @@ class DonghuaPlayerActivity : BaseActivity() {
         }
 
         val sniffAttemptedUrls = remember(episodeKey) { mutableSetOf<String>() }
+        var sniffRetryNonce by remember(episodeKey) { mutableIntStateOf(0) }
 
         // Load active video, external/shifted subtitles, and parallel HLS prefetcher
-        LaunchedEffect(state.activeVideo, extraSubtitles, subtitleOffsetMs) {
+        LaunchedEffect(state.activeVideo, extraSubtitles, subtitleOffsetMs, sniffRetryNonce) {
             val video = state.activeVideo ?: return@LaunchedEffect
             val rawUrl = video.videoUrl ?: video.url
             if (!state.isPlayingOffline &&
@@ -1080,7 +1088,11 @@ class DonghuaPlayerActivity : BaseActivity() {
                 viewModel.sniffAndSelectEmbedVideo(
                     index = state.selectedVideoIndex,
                     preservePositionMs = player.currentPosition.coerceAtLeast(0L),
-                )
+                ) { ok, _ ->
+                    if (!ok) {
+                        sniffRetryNonce++
+                    }
+                }
                 return@LaunchedEffect
             }
             activeHeadersRef.set(video.headers)

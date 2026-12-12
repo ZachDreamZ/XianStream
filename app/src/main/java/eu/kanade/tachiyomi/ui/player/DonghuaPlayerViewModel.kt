@@ -107,6 +107,7 @@ class DonghuaPlayerViewModel(
     private val autoQueuedEpisodeIds = mutableSetOf<Long>()
     private val crossExtensionAttemptedIds = mutableSetOf<Long>()
     private var loadEpisodeJob: Job? = null
+    private var crossExtensionJob: Job? = null
 
     init {
         loadByIds(mangaId, initialChapterId)
@@ -374,6 +375,10 @@ class DonghuaPlayerViewModel(
         forceRetry: Boolean = false,
         onResult: ((Boolean, String) -> Unit)? = null,
     ) {
+        if (crossExtensionJob?.isActive == true) {
+            onResult?.invoke(false, "Already searching other extensions...")
+            return
+        }
         val snapshot = _state.value
         val donghua = snapshot.donghua ?: return
         val episode = snapshot.currentEpisode ?: return
@@ -381,7 +386,11 @@ class DonghuaPlayerViewModel(
             onResult?.invoke(false, "Already searched other extensions")
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        val previousError = snapshot.errorMessage
+        if (forceRetry) {
+            _state.update { it.copy(isLoading = true, errorMessage = null) }
+        }
+        crossExtensionJob = viewModelScope.launch(Dispatchers.IO) {
             val matches = CrossExtensionMirrorResolver.findFallbackMirrors(
                 sourceManager = sourceManager,
                 currentSourceId = donghua.source,
@@ -398,11 +407,19 @@ class DonghuaPlayerViewModel(
             }
             if (fallbackVideos.isNotEmpty()) {
                 val firstSource = matches.first().sourceName
+                var addedCount = 0
                 _state.update { st ->
                     if (st.currentEpisode?.id != episode.id) return@update st
                     val existingKeys = st.videos.map { it.videoUrl ?: it.url }.toSet()
                     val fresh = fallbackVideos.filter { (it.videoUrl ?: it.url) !in existingKeys }
-                    if (fresh.isEmpty()) return@update st
+                    addedCount = fresh.size
+                    if (fresh.isEmpty()) {
+                        return@update if (forceRetry) {
+                            st.copy(isLoading = false, errorMessage = previousError)
+                        } else {
+                            st
+                        }
+                    }
                     val newIndex = st.videos.size
                     val combined = st.videos + fresh
                     st.copy(
@@ -415,9 +432,22 @@ class DonghuaPlayerViewModel(
                     )
                 }
                 withContext(Dispatchers.Main) {
-                    onResult?.invoke(true, firstSource)
+                    if (addedCount > 0) {
+                        onResult?.invoke(true, firstSource)
+                    } else {
+                        onResult?.invoke(false, "No new backup extension mirrors found")
+                    }
                 }
             } else {
+                if (forceRetry) {
+                    _state.update { st ->
+                        if (st.currentEpisode?.id == episode.id) {
+                            st.copy(isLoading = false, errorMessage = previousError)
+                        } else {
+                            st
+                        }
+                    }
+                }
                 withContext(Dispatchers.Main) {
                     onResult?.invoke(false, "No backup extension mirrors found")
                 }
