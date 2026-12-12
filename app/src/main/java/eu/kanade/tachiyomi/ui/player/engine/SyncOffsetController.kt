@@ -3,6 +3,9 @@ package eu.kanade.tachiyomi.ui.player.engine
 import android.content.Context
 import android.net.Uri
 import androidx.core.net.toUri
+import okhttp3.Headers
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.File
 import java.util.Locale
 
@@ -92,23 +95,68 @@ object SyncOffsetController {
         }
     }
 
+    private val ASS_DIALOGUE_LINE_REGEX = Regex(
+        """(?m)^(Dialogue:\s*\d+,)(\d+:\d{2}:\d{2}\.\d{2,3}),(\d+:\d{2}:\d{2}\.\d{2,3})(,.*)$""",
+    )
+
     /**
-     * Reads a local or content:// SRT/VTT subtitle file, applies [offsetMs], and writes a cached
-     * shifted copy that Media3 can load immediately without mutating the user's original file.
+     * Shifts every ASS/SSA `Dialogue:` start and end timestamp in [raw] by [offsetMs],
+     * clamping cleanly to 0ms so cues never go negative.
+     */
+    fun shiftAssContent(raw: String, offsetMs: Int): String {
+        if (offsetMs == 0 || raw.isBlank()) return raw
+        return ASS_DIALOGUE_LINE_REGEX.replace(raw) { m ->
+            val startMs = AssSubtitleParser.parseAssTimestampMs(m.groupValues[2]) ?: return@replace m.value
+            val endMs = AssSubtitleParser.parseAssTimestampMs(m.groupValues[3]) ?: return@replace m.value
+            val shiftedStart = (startMs + offsetMs).coerceAtLeast(0L)
+            val shiftedEnd = (endMs + offsetMs).coerceAtLeast(shiftedStart)
+            "${m.groupValues[1]}${formatAssTimestamp(shiftedStart)},${formatAssTimestamp(shiftedEnd)}${m.groupValues[4]}"
+        }
+    }
+
+    private fun formatAssTimestamp(totalMs: Long): String {
+        val clamped = totalMs.coerceAtLeast(0L)
+        val hours = clamped / 3600_000L
+        val minutes = (clamped % 3600_000L) / 60_000L
+        val seconds = (clamped % 60_000L) / 1000L
+        val centis = (clamped % 1000L) / 10L
+        return String.format(Locale.US, "%d:%02d:%02d.%02d", hours, minutes, seconds, centis)
+    }
+
+    /**
+     * Reads a local, content://, or remote http(s):// SRT/VTT/ASS subtitle file, applies [offsetMs],
+     * and writes a cached shifted copy that Media3 can load immediately without mutating the source.
      */
     fun writeShiftedSubtitleFile(
         context: Context,
         sourceUri: Uri,
         offsetMs: Int,
         extensionHint: String = "srt",
+        okHttpClient: OkHttpClient? = null,
+        headers: Headers? = null,
     ): Uri? {
         if (offsetMs == 0) return sourceUri
         return runCatching {
-            val rawText = context.contentResolver.openInputStream(sourceUri)?.use { stream ->
-                stream.bufferedReader(Charsets.UTF_8).readText()
-            } ?: return null
-            val shifted = shiftSrtOrVttContent(rawText, offsetMs)
-            val ext = extensionHint.lowercase(Locale.US).takeIf { it in setOf("srt", "vtt") } ?: "srt"
+            val scheme = sourceUri.scheme?.lowercase(Locale.US).orEmpty()
+            val rawText = if (scheme == "http" || scheme == "https") {
+                val client = okHttpClient ?: return null
+                val reqBuilder = Request.Builder().url(sourceUri.toString())
+                headers?.forEach { (k, v) -> reqBuilder.header(k, v) }
+                client.newCall(reqBuilder.build()).execute().use { resp ->
+                    if (!resp.isSuccessful) return null
+                    resp.body.string()
+                }
+            } else {
+                context.contentResolver.openInputStream(sourceUri)?.use { stream ->
+                    stream.bufferedReader(Charsets.UTF_8).readText()
+                } ?: return null
+            }
+            val ext = extensionHint.lowercase(Locale.US).takeIf { it in setOf("srt", "vtt", "ass", "ssa") } ?: "srt"
+            val shifted = if (ext == "ass" || ext == "ssa" || AssSubtitleParser.isAssContent(rawText)) {
+                shiftAssContent(rawText, offsetMs)
+            } else {
+                shiftSrtOrVttContent(rawText, offsetMs)
+            }
             val dir = File(context.cacheDir, "xianstream_shifted_subs").apply { mkdirs() }
             val outFile = File(dir, "sub_${sourceUri.toString().hashCode()}_$offsetMs.$ext")
             outFile.writeText(shifted, Charsets.UTF_8)

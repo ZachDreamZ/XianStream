@@ -152,7 +152,8 @@ object AssSubtitleParser {
         offsetMs: Long = 0L,
     ): List<AssStyledCue> {
         if (cues.isEmpty()) return emptyList()
-        val effectiveMs = (positionMs - offsetMs).coerceAtLeast(0L)
+        val effectiveMs = positionMs - offsetMs
+        if (effectiveMs < 0L) return emptyList()
         val active = ArrayList<AssStyledCue>(4)
         for (cue in cues) {
             if (cue.startMs > effectiveMs) break

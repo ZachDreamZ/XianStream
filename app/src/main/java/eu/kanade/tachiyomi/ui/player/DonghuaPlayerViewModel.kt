@@ -328,6 +328,7 @@ class DonghuaPlayerViewModel(
     private suspend fun loadEpisode(donghua: Manga, episode: Chapter) {
         val index = episodeList.indexOfFirst { it.id == episode.id }
         sessionStartMs = System.currentTimeMillis()
+        prebufferedNextEpisodeId = null
         _state.update {
             it.copy(
                 isLoading = true,
@@ -340,6 +341,7 @@ class DonghuaPlayerViewModel(
                 resumePositionMs = (episode.lastPageRead.coerceAtLeast(0)) * 1000L,
                 preloadedNextEpisode = null,
                 preloadedNextVideo = null,
+                preloadedNextVideos = emptyList(),
                 aniSkipOpWindow = null,
                 aniSkipEdStartMs = null,
             )

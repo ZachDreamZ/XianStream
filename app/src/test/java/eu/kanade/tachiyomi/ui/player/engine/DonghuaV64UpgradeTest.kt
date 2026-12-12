@@ -198,4 +198,25 @@ class DonghuaV64UpgradeTest {
         assertEquals(2, dualCues.size)
         assertEquals("Heng Yue Sect", dualCues[1].text)
     }
+
+    @Test
+    fun `AssSubtitleParser does not render 0ms cues early under positive delay and SyncOffsetController shifts ASS`() {
+        val zeroStartAss = """
+            [Events]
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+            Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,,Opening Title
+        """.trimIndent()
+        val doc = AssSubtitleParser.parse(zeroStartAss)
+        assertEquals(1, doc.cues.size)
+
+        // Positive +1000ms delay: cue must stay hidden at 0ms, 500ms, 999ms and appear at 1000ms
+        assertTrue(AssSubtitleParser.resolveActiveCues(doc.cues, positionMs = 0L, offsetMs = 1_000L).isEmpty())
+        assertTrue(AssSubtitleParser.resolveActiveCues(doc.cues, positionMs = 500L, offsetMs = 1_000L).isEmpty())
+        assertTrue(AssSubtitleParser.resolveActiveCues(doc.cues, positionMs = 999L, offsetMs = 1_000L).isEmpty())
+        assertEquals(1, AssSubtitleParser.resolveActiveCues(doc.cues, positionMs = 1_000L, offsetMs = 1_000L).size)
+
+        // SyncOffsetController.shiftAssContent shifts Dialogue timestamps accurately
+        val shifted = SyncOffsetController.shiftAssContent(zeroStartAss, offsetMs = 1_500)
+        assertTrue(shifted.contains("Dialogue: 0,0:00:01.50,0:00:04.50,Default,,0,0,0,,Opening Title"))
+    }
 }
