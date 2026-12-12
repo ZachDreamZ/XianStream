@@ -110,7 +110,9 @@ object SyncOffsetController {
             val endMs = AssSubtitleParser.parseAssTimestampMs(m.groupValues[3]) ?: return@replace m.value
             val shiftedStart = (startMs + offsetMs).coerceAtLeast(0L)
             val shiftedEnd = (endMs + offsetMs).coerceAtLeast(shiftedStart)
-            "${m.groupValues[1]}${formatAssTimestamp(shiftedStart)},${formatAssTimestamp(shiftedEnd)}${m.groupValues[4]}"
+            val startStr = formatAssTimestamp(shiftedStart)
+            val endStr = formatAssTimestamp(shiftedEnd)
+            "${m.groupValues[1]}$startStr,$endStr${m.groupValues[4]}"
         }
     }
 
