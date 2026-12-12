@@ -147,6 +147,17 @@ class IdmOfflineVideoDownloader(
         )
     }
 
+    fun getDownloadedFile(episodeId: Long): File? {
+        val dir = File(offlineRootDir, "ep_$episodeId")
+        val mp4 = File(dir, "episode.mp4")
+        val ts = File(dir, "episode.ts")
+        return when {
+            OfflineDownloadHelpers.isValidDownloadedVideoFile(mp4) -> mp4
+            OfflineDownloadHelpers.isValidDownloadedVideoFile(ts) -> ts
+            else -> null
+        }
+    }
+
     fun isDownloaded(episodeId: Long): Boolean = getDownloadedVideo(episodeId) != null
 
     fun startDownload(
