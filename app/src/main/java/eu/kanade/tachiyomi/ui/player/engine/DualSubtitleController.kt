@@ -30,6 +30,18 @@ object DualSubtitleController {
 
     fun parseSrtOrVtt(rawText: String): List<DualSubtitleCue> {
         if (rawText.isBlank()) return emptyList()
+        if (AssSubtitleParser.isAssContent(rawText)) {
+            val assDoc = AssSubtitleParser.parse(rawText)
+            if (assDoc.cues.isNotEmpty()) {
+                return assDoc.cues.map { cue ->
+                    DualSubtitleCue(
+                        startMs = cue.startMs,
+                        endMs = cue.endMs,
+                        text = cue.text,
+                    )
+                }
+            }
+        }
         val normalized = rawText.replace("\r\n", "\n").replace('\r', '\n')
         val blocks = normalized.split(Regex("""\n\s*\n"""))
         val cues = ArrayList<DualSubtitleCue>(blocks.size)
