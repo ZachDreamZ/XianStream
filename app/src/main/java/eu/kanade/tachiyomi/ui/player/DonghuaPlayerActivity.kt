@@ -43,9 +43,11 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,14 +72,19 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -105,6 +112,8 @@ import eu.kanade.tachiyomi.source.model.SubtitleTrack
 import eu.kanade.tachiyomi.source.model.Video
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import eu.kanade.tachiyomi.ui.player.engine.AbLoopState
+import eu.kanade.tachiyomi.ui.player.engine.AssStyledCue
+import eu.kanade.tachiyomi.ui.player.engine.AssSubtitleParser
 import eu.kanade.tachiyomi.ui.player.engine.ChapterMarkerSkipParser
 import eu.kanade.tachiyomi.ui.player.engine.CinemaAudioEngine
 import eu.kanade.tachiyomi.ui.player.engine.CinemaAudioPreset
@@ -484,6 +493,7 @@ class DonghuaPlayerActivity : BaseActivity() {
             )
         }
         var dualSubCues by remember(episodeKey) { mutableStateOf<List<DualSubtitleCue>>(emptyList()) }
+        var styledAssCues by remember(episodeKey) { mutableStateOf<List<AssStyledCue>>(emptyList()) }
         var bgAudioState by remember { mutableStateOf(backgroundAudioEnabled) }
         var customSeriesOp by remember(state.donghua?.id) { mutableStateOf<LearnedOpWindow?>(null) }
         var customSeriesEdStartMs by remember(state.donghua?.id) { mutableStateOf<Long?>(null) }
@@ -503,12 +513,19 @@ class DonghuaPlayerActivity : BaseActivity() {
         val playerViewRef = remember { AtomicReference<WeakReference<PlayerView>?>(null) }
         var detectedChapterOp by remember(episodeKey) { mutableStateOf<LearnedOpWindow?>(null) }
         var detectedChapterEdStartMs by remember(episodeKey) { mutableStateOf<Long?>(null) }
-        val learnedOpWindow = remember(state.donghua?.id, opSkippedForEpisode, detectedChapterOp, customSeriesOp) {
+        val learnedOpWindow = remember(
+            state.donghua?.id,
+            opSkippedForEpisode,
+            detectedChapterOp,
+            customSeriesOp,
+            state.aniSkipOpWindow,
+        ) {
             customSeriesOp
                 ?: SmartSkipController.getLearnedSeriesOp(this@DonghuaPlayerActivity, state.donghua?.id)
                 ?: detectedChapterOp
+                ?: state.aniSkipOpWindow
         }
-        val effectiveEdStartMs = customSeriesEdStartMs ?: detectedChapterEdStartMs
+        val effectiveEdStartMs = customSeriesEdStartMs ?: detectedChapterEdStartMs ?: state.aniSkipEdStartMs
 
         val activeHeadersRef = remember { AtomicReference<Headers?>(null) }
 
@@ -531,9 +548,21 @@ class DonghuaPlayerActivity : BaseActivity() {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             val label = uri.lastPathSegment?.substringAfterLast('/')?.take(18)?.ifBlank { "External" } ?: "External"
-            extraSubtitles = extraSubtitles + SubtitleTrack(url = uri.toString(), lang = label)
-            subtitlesEnabled = true
-            gestureBanner = GestureToast(null, "Loaded Sub: $label")
+            lifecycleScope.launch(Dispatchers.IO) {
+                val assDoc = AssSubtitleParser.loadFromUri(this@DonghuaPlayerActivity, uri)
+                withContext(Dispatchers.Main) {
+                    if (assDoc != null && assDoc.cues.isNotEmpty()) {
+                        styledAssCues = assDoc.cues
+                        subtitlesEnabled = true
+                        gestureBanner = GestureToast(null, "Styled ASS Loaded (${assDoc.cues.size} lines)")
+                    } else {
+                        styledAssCues = emptyList()
+                        extraSubtitles = extraSubtitles + SubtitleTrack(url = uri.toString(), lang = label)
+                        subtitlesEnabled = true
+                        gestureBanner = GestureToast(null, "Loaded Sub: $label")
+                    }
+                }
+            }
         }
 
         val pickDualSubtitle = rememberLauncherForActivityResult(
@@ -1343,6 +1372,64 @@ class DonghuaPlayerActivity : BaseActivity() {
                         .fillMaxSize()
                         .background(Color.Black.copy(alpha = nightDimmerPercent / 100f)),
                 )
+            }
+
+            // Styled ASS/SSA Subtitle Overlay (9-point alignment + \pos(x,y) + colors + bold/italic)
+            if (subtitlesEnabled && styledAssCues.isNotEmpty()) {
+                val activeAssCues = AssSubtitleParser.resolveActiveCues(
+                    cues = styledAssCues,
+                    positionMs = currentPositionMs,
+                    offsetMs = subtitleOffsetMs.toLong(),
+                )
+                if (activeAssCues.isNotEmpty()) {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 24.dp, vertical = 18.dp),
+                    ) {
+                        val boxWidth = maxWidth
+                        val boxHeight = maxHeight
+                        activeAssCues.forEach { cue ->
+                            val cueModifier = if (cue.posXFraction != null && cue.posYFraction != null) {
+                                Modifier.offset(
+                                    x = (boxWidth * cue.posXFraction - 80.dp)
+                                        .coerceIn(0.dp, (boxWidth - 120.dp).coerceAtLeast(0.dp)),
+                                    y = (boxHeight * cue.posYFraction - 16.dp)
+                                        .coerceIn(0.dp, (boxHeight - 40.dp).coerceAtLeast(0.dp)),
+                                )
+                            } else {
+                                val alignment = when (cue.alignment) {
+                                    1 -> Alignment.BottomStart
+                                    3 -> Alignment.BottomEnd
+                                    4 -> Alignment.CenterStart
+                                    5 -> Alignment.Center
+                                    6 -> Alignment.CenterEnd
+                                    7 -> Alignment.TopStart
+                                    8 -> Alignment.TopCenter
+                                    9 -> Alignment.TopEnd
+                                    else -> Alignment.BottomCenter
+                                }
+                                Modifier.align(alignment)
+                            }
+                            Text(
+                                text = cue.text,
+                                color = Color(cue.primaryColorArgb),
+                                fontSize = (18f * (subtitleScaleState / 100f)).coerceIn(12f, 34f).sp,
+                                fontWeight = if (cue.bold) FontWeight.Bold else FontWeight.SemiBold,
+                                fontStyle = if (cue.italic) FontStyle.Italic else FontStyle.Normal,
+                                textAlign = TextAlign.Center,
+                                style = TextStyle(
+                                    shadow = Shadow(
+                                        color = Color(cue.outlineColorArgb),
+                                        offset = Offset(1.5f, 1.5f),
+                                        blurRadius = 4f,
+                                    ),
+                                ),
+                                modifier = cueModifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
             }
 
             // Dual-Language Secondary Subtitle Overlay
