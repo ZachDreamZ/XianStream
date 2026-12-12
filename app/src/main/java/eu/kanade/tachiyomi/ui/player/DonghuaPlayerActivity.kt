@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.ui.player
 
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -9,7 +11,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.drawable.Icon
 import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.net.ConnectivityManager
@@ -148,6 +152,7 @@ import eu.kanade.tachiyomi.ui.player.engine.ThermalCasGuard
 import eu.kanade.tachiyomi.ui.player.engine.TrackSelectorHelper
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationEngine
 import eu.kanade.tachiyomi.ui.player.engine.WarmFilterPreset
+import eu.kanade.tachiyomi.ui.player.engine.WebViewStreamSniffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -172,12 +177,15 @@ class DonghuaPlayerActivity : BaseActivity() {
     private var thermalCasGuard: ThermalCasGuard? = null
     private var castProxyServer: LocalCastProxyServer? = null
     private var backgroundAudioEnabled: Boolean = false
+    private var isInPipMode by mutableStateOf(false)
+    private var pipActionReceiver: BroadcastReceiver? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         enableEdgeToEdge()
         hideSystemBars()
+        registerPipActionReceiver()
 
         setContent {
             TachiyomiTheme {
@@ -257,6 +265,7 @@ class DonghuaPlayerActivity : BaseActivity() {
     override fun onDestroy() {
         restoreOrientationAndSystemBars(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
         persistCurrentProgress()
+        unregisterPipActionReceiver()
         cinemaAudioEngine.release()
         mediaSessionController.release()
         thermalCasGuard?.release()
@@ -292,15 +301,129 @@ class DonghuaPlayerActivity : BaseActivity() {
         controller.hide(WindowInsetsCompat.Type.systemBars())
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (!exitedPlayer.get() && exoPlayer?.isPlaying == true && !isInPictureInPictureMode) {
+            enterPipIfSupported()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipMode = isInPictureInPictureMode
+        if (!isInPictureInPictureMode) {
+            hideSystemBars()
+        }
+    }
+
     private fun enterPipIfSupported() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
         ) {
-            val params = PictureInPictureParams.Builder()
-                .setAspectRatio(Rational(16, 9))
-                .build()
-            enterPictureInPictureMode(params)
+            runCatching {
+                enterPictureInPictureMode(buildPipParams(exoPlayer?.isPlaying == true))
+            }
         }
+    }
+
+    private fun updatePipParams(isPlaying: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        ) {
+            runCatching {
+                setPictureInPictureParams(buildPipParams(isPlaying))
+            }
+        }
+    }
+
+    private fun buildPipParams(isPlaying: Boolean): PictureInPictureParams {
+        val videoSize = exoPlayer?.videoSize
+        val (w, h) = PlaybackResilienceController.clampPipAspectRatio(
+            videoSize?.width ?: 0,
+            videoSize?.height ?: 0,
+        )
+        val actions = listOf(
+            createPipAction(
+                iconRes = android.R.drawable.ic_media_rew,
+                title = "Rewind 10s",
+                actionCode = PIP_ACTION_REWIND,
+                requestCode = 101,
+            ),
+            createPipAction(
+                iconRes = if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                title = if (isPlaying) "Pause" else "Play",
+                actionCode = PIP_ACTION_PLAY_PAUSE,
+                requestCode = 102,
+            ),
+            createPipAction(
+                iconRes = android.R.drawable.ic_media_ff,
+                title = "Forward 10s",
+                actionCode = PIP_ACTION_FORWARD,
+                requestCode = 103,
+            ),
+        )
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(w, h))
+            .setActions(actions)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(isPlaying)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    private fun createPipAction(
+        iconRes: Int,
+        title: String,
+        actionCode: String,
+        requestCode: Int,
+    ): RemoteAction {
+        val intent = Intent(ACTION_PIP_CONTROL)
+            .setPackage(packageName)
+            .putExtra(EXTRA_PIP_ACTION, actionCode)
+        val pendingIntent = PendingIntent.getBroadcast(
+            this,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return RemoteAction(Icon.createWithResource(this, iconRes), title, title, pendingIntent)
+    }
+
+    private fun registerPipActionReceiver() {
+        if (pipActionReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != ACTION_PIP_CONTROL) return
+                val player = exoPlayer ?: return
+                when (intent.getStringExtra(EXTRA_PIP_ACTION)) {
+                    PIP_ACTION_PLAY_PAUSE -> if (player.isPlaying) player.pause() else player.play()
+                    PIP_ACTION_REWIND -> player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
+                    PIP_ACTION_FORWARD -> {
+                        val dur = player.duration.coerceAtLeast(0L)
+                        player.seekTo((player.currentPosition + 10_000L).coerceAtMost(dur))
+                    }
+                }
+            }
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                receiver,
+                IntentFilter(ACTION_PIP_CONTROL),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            pipActionReceiver = receiver
+        }
+    }
+
+    private fun unregisterPipActionReceiver() {
+        val receiver = pipActionReceiver ?: return
+        runCatching { unregisterReceiver(receiver) }
+        pipActionReceiver = null
     }
 
     private fun setScreenBrightness(fraction: Float) {
@@ -584,7 +707,18 @@ class DonghuaPlayerActivity : BaseActivity() {
 
         DisposableEffect(player) {
             onPlayerCreated(player)
-            mediaSessionController.attach(this@DonghuaPlayerActivity, player)
+            mediaSessionController.attach(
+                context = this@DonghuaPlayerActivity,
+                player = player,
+                onSkipNext = {
+                    persistCurrentProgress()
+                    viewModel.playEpisodeByOffset(1)
+                },
+                onSkipPrevious = {
+                    persistCurrentProgress()
+                    viewModel.playEpisodeByOffset(-1)
+                },
+            )
             val casGuard = ThermalCasGuard(this@DonghuaPlayerActivity).also { guard ->
                 guard.start { status, powerSave ->
                     thermalStatus = status
@@ -595,10 +729,12 @@ class DonghuaPlayerActivity : BaseActivity() {
             val listener = object : Player.Listener {
                 override fun onIsPlayingChanged(playing: Boolean) {
                     isPlaying = playing
+                    updatePipParams(playing)
                 }
 
                 override fun onVideoSizeChanged(videoSize: VideoSize) {
                     videoFormatBadge = TrackSelectorHelper.formatVideoBadge(player.videoFormat)
+                    updatePipParams(player.isPlaying)
                 }
 
                 override fun onTracksChanged(tracks: Tracks) {
@@ -607,23 +743,30 @@ class DonghuaPlayerActivity : BaseActivity() {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
-                    if (!latestIsPlayingOffline && latestVideos.size > 1) {
-                        val updatedFailed = latestFailedMirrors + latestSelectedVideoIndex
-                        val failover = MirrorFailoverController.pickNextHealthyMirror(
-                            videos = latestVideos,
-                            currentIndex = latestSelectedVideoIndex,
-                            failedIndices = updatedFailed,
-                            reason = "Error ${error.errorCode}",
-                        )
-                        if (failover != null) {
-                            failedMirrorIndices = updatedFailed
-                            onSelectQuality(failover.nextIndex, player.currentPosition.coerceAtLeast(0L))
-                            gestureBanner = GestureToast(XsIcon.BOLT, "Switched to ${failover.nextQuality}")
-                            return
-                        }
-                    }
                     if (!latestIsPlayingOffline) {
-                        hadNetworkErrorRef.set(true)
+                        val updatedFailed = latestFailedMirrors + latestSelectedVideoIndex
+                        if (latestVideos.size > 1) {
+                            val failover = MirrorFailoverController.pickNextHealthyMirror(
+                                videos = latestVideos,
+                                currentIndex = latestSelectedVideoIndex,
+                                failedIndices = updatedFailed,
+                                reason = "Error ${error.errorCode}",
+                            )
+                            if (failover != null) {
+                                failedMirrorIndices = updatedFailed
+                                onSelectQuality(failover.nextIndex, player.currentPosition.coerceAtLeast(0L))
+                                gestureBanner = GestureToast(XsIcon.BOLT, "Switched to ${failover.nextQuality}")
+                                return
+                            }
+                        }
+                        failedMirrorIndices = updatedFailed
+                        viewModel.tryCrossExtensionFallback(player.currentPosition.coerceAtLeast(0L)) { ok, msg ->
+                            if (!ok) {
+                                hadNetworkErrorRef.set(true)
+                            } else {
+                                gestureBanner = GestureToast(XsIcon.BOLT, "Backup: $msg")
+                            }
+                        }
                     }
                 }
 
@@ -798,6 +941,9 @@ class DonghuaPlayerActivity : BaseActivity() {
                     failedMirrorIndices = updatedFailed
                     onSelectQuality(failover.nextIndex, player.currentPosition.coerceAtLeast(0L))
                     gestureBanner = GestureToast(XsIcon.BOLT, "Switched to ${failover.nextQuality}")
+                } else {
+                    failedMirrorIndices = updatedFailed
+                    viewModel.tryCrossExtensionFallback(player.currentPosition.coerceAtLeast(0L))
                 }
             }
         }
@@ -904,11 +1050,41 @@ class DonghuaPlayerActivity : BaseActivity() {
             }
         }
 
+        // Sync MediaSession metadata for lock-screen / Bluetooth / PiP display
+        LaunchedEffect(state.donghua?.title, state.currentEpisode?.name, durationMs) {
+            mediaSessionController.updateMetadata(
+                seriesTitle = state.donghua?.title.orEmpty(),
+                episodeTitle = state.currentEpisode?.name.orEmpty(),
+                durationMs = durationMs,
+            )
+        }
+
+        // Surface cross-extension or WebView-sniffer fallback toast
+        LaunchedEffect(state.fallbackBannerMessage) {
+            val msg = state.fallbackBannerMessage ?: return@LaunchedEffect
+            gestureBanner = GestureToast(XsIcon.BOLT, msg)
+            viewModel.clearFallbackBanner()
+        }
+
+        val sniffAttemptedUrls = remember(episodeKey) { mutableSetOf<String>() }
+
         // Load active video, external/shifted subtitles, and parallel HLS prefetcher
         LaunchedEffect(state.activeVideo, extraSubtitles, subtitleOffsetMs) {
             val video = state.activeVideo ?: return@LaunchedEffect
+            val rawUrl = video.videoUrl ?: video.url
+            if (!state.isPlayingOffline &&
+                WebViewStreamSniffer.isLikelyEmbedOrPageUrl(video) &&
+                sniffAttemptedUrls.add(rawUrl)
+            ) {
+                gestureBanner = GestureToast(XsIcon.BOLT, "Sniffing ${video.quality}...")
+                viewModel.sniffAndSelectEmbedVideo(
+                    index = state.selectedVideoIndex,
+                    preservePositionMs = player.currentPosition.coerceAtLeast(0L),
+                )
+                return@LaunchedEffect
+            }
             activeHeadersRef.set(video.headers)
-            val streamUrl = video.videoUrl ?: video.url
+            val streamUrl = rawUrl
             autoNextCountdown = 0
 
             hlsPrefetcher?.release()
@@ -1567,7 +1743,7 @@ class DonghuaPlayerActivity : BaseActivity() {
 
             // Screen Lock Floating Unlock Pill
             AnimatedVisibility(
-                visible = isLocked && controlsVisible,
+                visible = !isInPipMode && isLocked && controlsVisible,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier
@@ -1597,7 +1773,7 @@ class DonghuaPlayerActivity : BaseActivity() {
 
             // 4-Second Undo Skip OP Pill
             AnimatedVisibility(
-                visible = undoSkipPositionMs != null && !isLocked,
+                visible = !isInPipMode && undoSkipPositionMs != null && !isLocked,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier
@@ -1622,7 +1798,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                 if (idx >= 0 && idx + 1 < state.episodes.size) state.episodes[idx + 1].name else "Next Episode"
             }
             AnimatedVisibility(
-                visible = autoNextCountdown > 0 && state.hasNextEpisode,
+                visible = !isInPipMode && autoNextCountdown > 0 && state.hasNextEpisode,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier
@@ -1680,7 +1856,7 @@ class DonghuaPlayerActivity : BaseActivity() {
 
             // Full Interactive HUD Overlay (hidden when locked)
             AnimatedVisibility(
-                visible = controlsVisible && !isLocked && state.errorMessage == null &&
+                visible = !isInPipMode && controlsVisible && !isLocked && state.errorMessage == null &&
                     !showEpisodeDrawer && !showCinemaSettings && !showQualitySheet,
                 enter = fadeIn(),
                 exit = fadeOut(),
@@ -2216,7 +2392,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                 else -> 28.dp
             }
             AnimatedVisibility(
-                visible = abLoopState !is AbLoopState.Inactive && !isLocked,
+                visible = !isInPipMode && abLoopState !is AbLoopState.Inactive && !isLocked,
                 enter = fadeIn() + scaleIn(initialScale = 0.92f),
                 exit = fadeOut() + scaleOut(targetScale = 0.92f),
                 modifier = Modifier
@@ -2362,14 +2538,25 @@ class DonghuaPlayerActivity : BaseActivity() {
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color(0xFFE6ECEA),
                         )
-                        Button(
-                            onClick = onBack,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                            ),
-                        ) {
-                            Text("Back to Donghua")
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.tryCrossExtensionFallback(0L, forceRetry = true) { ok, msg ->
+                                        gestureBanner = GestureToast(XsIcon.BOLT, if (ok) "Backup: $msg" else msg)
+                                    }
+                                },
+                            ) {
+                                Text("Try Other Extensions", color = MaterialTheme.colorScheme.secondary)
+                            }
+                            Button(
+                                onClick = onBack,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                            ) {
+                                Text("Back to Donghua")
+                            }
                         }
                     }
                 }
@@ -2468,6 +2655,12 @@ class DonghuaPlayerActivity : BaseActivity() {
     }
 
     companion object {
+        private const val ACTION_PIP_CONTROL = "eu.kanade.tachiyomi.action.PIP_CONTROL"
+        private const val EXTRA_PIP_ACTION = "pip_action"
+        private const val PIP_ACTION_PLAY_PAUSE = "play_pause"
+        private const val PIP_ACTION_REWIND = "rewind"
+        private const val PIP_ACTION_FORWARD = "forward"
+
         private val exitedPlayer = AtomicBoolean(false)
 
         fun consumeExitedPlayerFlag(): Boolean = exitedPlayer.getAndSet(false)
