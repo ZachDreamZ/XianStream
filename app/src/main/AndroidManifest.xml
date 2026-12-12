@@ -26,9 +26,15 @@
 
     <!-- Least-privilege Android 11+ visibility for packaged XianStream extensions (avoids QUERY_ALL_PACKAGES) -->
     <queries>
+        <package android:name="app.xianstream.extension.all.anime4i" />
+        <package android:name="app.xianstream.extension.all.donghuakai" />
+        <package android:name="app.xianstream.extension.all.donghuastream" />
         <package android:name="app.xianstream.extension.all.internetarchive" />
         <package android:name="app.xianstream.extension.all.jellyfinemby" />
+        <package android:name="app.xianstream.extension.all.luciferdonghua" />
         <package android:name="app.xianstream.extension.all.m3uplaylist" />
+        <package android:name="app.xianstream.extension.all.misterdonghua" />
+        <package android:name="app.xianstream.extension.all.mydonghua" />
         <package android:name="app.xianstream.extension.all.peertubeanimation" />
         <package android:name="app.xianstream.extension.all.plexdonghua" />
         <package android:name="app.xianstream.extension.all.rssvideofeed" />
