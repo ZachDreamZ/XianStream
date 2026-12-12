@@ -4,8 +4,7 @@ query AniListSearchManga(
   Page (perPage: 50) {
     media(
       search: $search,
-      type: MANGA,
-      format_not_in: [NOVEL],
+      type: ANIME,
     ) {
       ...MangaFragment
     }

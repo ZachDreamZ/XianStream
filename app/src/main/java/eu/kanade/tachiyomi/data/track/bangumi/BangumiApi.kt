@@ -93,7 +93,7 @@ class BangumiApi(
                 put("sort", "match")
                 putJsonObject("filter") {
                     putJsonArray("type") {
-                        add(1) // "Book" (书籍) type
+                        add(2) // "Anime" (动画) type for Donghua & Anime
                     }
                 }
             }
@@ -104,7 +104,6 @@ class BangumiApi(
                     .awaitSuccess()
                     .parseAs<BGMSearchResult>()
                     .data
-                    .filter { it.platform == null || it.platform == "漫画" }
                     .map { it.toTrackSearch(trackerId) }
             }
         }
@@ -118,8 +117,7 @@ class BangumiApi(
                 authClient.newCall(GET(url, headers = headersOf("Content-Type", APP_JSON)))
                     .awaitSuccess()
                     .parseAs<BGMSubject>()
-                    .takeIf { it.platform == null || it.platform == "漫画" }
-                    ?.toTrackSearch(trackerId)
+                    .toTrackSearch(trackerId)
             }
         }
     }

@@ -4,8 +4,7 @@ query AniListGetMangaDetails(
   Page (perPage: 1) {
     media(
       id: $manga_id,
-      type: MANGA,
-      format_not_in: [NOVEL],
+      type: ANIME,
     ) {
       ...MangaFragment
     }
