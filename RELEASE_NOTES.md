@@ -1,5 +1,15 @@
 # XianStream Release Notes
 
+## v6.4 — Native Donghua Trackers, AniSkip v2, Offline Vault & Styled ASS Subtitles
+
+### Added & Fixed
+- **Native Donghua Tracking (AniList, MyAnimeList, Bangumi)**: Switched AniList GraphQL queries to `type: ANIME` (`episodes` + `anilist.co/anime/...` + `Donghua` format label), MyAnimeList to `/anime`, `/users/@me/animelist`, `num_episodes`, `num_watched_episodes`, `watching`/`plan_to_watch`, and studio metadata, and Bangumi search to `type = 2` (Anime / 动画) without manga-only platform filtering so Chinese donghua sync accurately.
+- **AniSkip v2 Community OP/ED Auto-Skip (`AniSkipClient`)**: Automatically fetches and caches crowdsourced OP/ED skip intervals from `api.aniskip.com` for MAL-tracked series, feeding exact timestamps into Auto-Skip OP and Jade/Gold seekbar shading right from Episode 1.
+- **Offline Vault & Export to `Movies/XianStream` (`OfflineVideoExporter`, `DownloadQueueScreen`)**: Upgraded the Downloads screen with an **Offline Vault** showing total saved storage, 1-tap **Play Offline**, 1-tap **Export MP4** to public `Movies/XianStream/<Series>/` via MediaStore (zero extra permissions on Android 10+), and 1-tap **Delete**.
+- **Pure-Kotlin Styled ASS/SSA Subtitle Engine (`AssSubtitleParser`)**: Parses `[Script Info]` (`PlayResX`/`PlayResY`), `[V4+ Styles]` (BGR colors, bold/italic, 9-point alignment), and `[Events]` (`\an1..9`, `\pos(x,y)`, `\c`/`\1c`, `\i1`, `\b1`, `\N`) while stripping vector-drawing/karaoke tags—rendering styled signs and dialogue crisply in both external `+ Load Sub` and `+ Dual Sub` modes.
+
+---
+
 ## v6.3.2 — Unified Offline Video Downloader Fix (Detail Screen + IDM/HLS Engine)
 
 ### Fixed
