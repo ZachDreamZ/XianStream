@@ -139,6 +139,7 @@ import eu.kanade.tachiyomi.ui.player.engine.PlaybackLoopController
 import eu.kanade.tachiyomi.ui.player.engine.PlaybackResilienceController
 import eu.kanade.tachiyomi.ui.player.engine.PlayerGestureHelper
 import eu.kanade.tachiyomi.ui.player.engine.PlayerMediaSessionController
+import eu.kanade.tachiyomi.ui.player.engine.PlayerOrientationMode
 import eu.kanade.tachiyomi.ui.player.engine.ResolutionCap
 import eu.kanade.tachiyomi.ui.player.engine.SceneBookmarkStore
 import eu.kanade.tachiyomi.ui.player.engine.SeriesWatchProfileStore
@@ -178,12 +179,16 @@ class DonghuaPlayerActivity : BaseActivity() {
     private var castProxyServer: LocalCastProxyServer? = null
     private var backgroundAudioEnabled: Boolean = false
     private var isInPipMode by mutableStateOf(false)
+    private var isPortraitMode by mutableStateOf(false)
+    private var orientationMode by mutableStateOf(PlayerOrientationMode.AUTO)
     private var pipActionReceiver: BroadcastReceiver? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         exitedPlayer.set(false)
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        isPortraitMode = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+        orientationMode = loadSavedOrientationMode()
+        requestedOrientation = orientationMode.toActivityInfoOrientation()
         enableEdgeToEdge()
         hideSystemBars()
         registerPipActionReceiver()
@@ -317,15 +322,46 @@ class DonghuaPlayerActivity : BaseActivity() {
         }
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        isPortraitMode = newConfig.orientation == Configuration.ORIENTATION_PORTRAIT
+        if (!isInPipMode) {
+            hideSystemBars()
+        }
+    }
+
     override fun onPictureInPictureModeChanged(
         isInPictureInPictureMode: Boolean,
         newConfig: Configuration,
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipMode = isInPictureInPictureMode
+        isPortraitMode = newConfig.orientation == Configuration.ORIENTATION_PORTRAIT
         if (!isInPictureInPictureMode) {
             hideSystemBars()
         }
+    }
+
+    private fun loadSavedOrientationMode(): PlayerOrientationMode {
+        val prefs = getSharedPreferences(PREFS_PLAYER_UI, Context.MODE_PRIVATE)
+        return PlayerOrientationMode.fromPrefValue(prefs.getString(KEY_ORIENTATION_MODE, null))
+    }
+
+    private fun applyOrientationMode(mode: PlayerOrientationMode, persist: Boolean = true) {
+        orientationMode = mode
+        requestedOrientation = mode.toActivityInfoOrientation()
+        if (persist) {
+            getSharedPreferences(PREFS_PLAYER_UI, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_ORIENTATION_MODE, mode.prefValue)
+                .apply()
+        }
+    }
+
+    private fun PlayerOrientationMode.toActivityInfoOrientation(): Int = when (this) {
+        PlayerOrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_USER
+        PlayerOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        PlayerOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
 
     private fun enterPipIfSupported() {
@@ -1713,7 +1749,10 @@ class DonghuaPlayerActivity : BaseActivity() {
                 exit = fadeOut() + scaleOut(targetScale = 0.92f),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 24.dp, bottom = if (controlsVisible) 112.dp else 28.dp),
+                    .padding(
+                        end = 24.dp,
+                        bottom = if (controlsVisible) (if (isPortraitMode) 156.dp else 112.dp) else 28.dp,
+                    ),
             ) {
                 JadeActionPill(
                     label = "SKIP ED · NEXT EP",
@@ -1729,7 +1768,8 @@ class DonghuaPlayerActivity : BaseActivity() {
                 exit = fadeOut(),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 64.dp),
+                    .statusBarsPadding()
+                    .padding(top = if (isPortraitMode) 176.dp else 64.dp),
             ) {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
@@ -1790,7 +1830,10 @@ class DonghuaPlayerActivity : BaseActivity() {
                 exit = fadeOut(),
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(start = 24.dp, bottom = if (controlsVisible) 112.dp else 28.dp),
+                    .padding(
+                        start = 24.dp,
+                        bottom = if (controlsVisible) (if (isPortraitMode) 156.dp else 112.dp) else 28.dp,
+                    ),
             ) {
                 JadeActionPill(
                     label = "UNDO SKIP",
@@ -1910,6 +1953,8 @@ class DonghuaPlayerActivity : BaseActivity() {
                     skipIntroSec = skipIntroSecState,
                     subtitlesEnabled = subtitlesEnabled,
                     audioBoostEnabled = audioBoostEnabled,
+                    isPortrait = isPortraitMode,
+                    orientationLabel = if (isPortraitMode) "Landscape" else "Portrait",
                     resizeLabel = currentResizeMode.second,
                     videoFormatBadge = videoFormatBadge,
                     fidelityBadge = if (fidelityPreset != FidelityPreset.ORIGINAL) fidelityPreset.badge else null,
@@ -1964,6 +2009,11 @@ class DonghuaPlayerActivity : BaseActivity() {
                     onCycleResizeMode = {
                         resizeModeIndex = (resizeModeIndex + 1) % RESIZE_MODES.size
                         gestureBanner = GestureToast(null, "Aspect: ${RESIZE_MODES[resizeModeIndex].second}")
+                    },
+                    onToggleOrientation = {
+                        val nextMode = PlayerOrientationMode.toggleFromCurrent(isPortraitMode)
+                        applyOrientationMode(nextMode)
+                        gestureBanner = GestureToast(null, "Orientation: ${nextMode.label}")
                     },
                     onDownloadOffline = onDownloadOffline,
                     onPauseOfflineDownload = onPauseOfflineDownload,
@@ -2050,9 +2100,13 @@ class DonghuaPlayerActivity : BaseActivity() {
                 enter = fadeIn() + scaleIn(initialScale = 0.94f),
                 exit = fadeOut() + scaleOut(targetScale = 0.94f),
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
+                    .align(if (isPortraitMode) Alignment.TopCenter else Alignment.TopEnd)
                     .statusBarsPadding()
-                    .padding(top = 54.dp, end = 20.dp),
+                    .padding(
+                        top = if (isPortraitMode) 132.dp else 54.dp,
+                        start = if (isPortraitMode) 12.dp else 0.dp,
+                        end = if (isPortraitMode) 12.dp else 20.dp,
+                    ),
             ) {
                 JadeCinemaDock {
                     val qualityPillLabel = if (resolutionCap != ResolutionCap.AUTO) {
@@ -2667,6 +2721,8 @@ class DonghuaPlayerActivity : BaseActivity() {
     }
 
     companion object {
+        private const val PREFS_PLAYER_UI = "xianstream_player_ui_prefs"
+        private const val KEY_ORIENTATION_MODE = "player_orientation_mode"
         private const val ACTION_PIP_CONTROL = "eu.kanade.tachiyomi.action.PIP_CONTROL"
         private const val EXTRA_PIP_ACTION = "pip_action"
         private const val PIP_ACTION_PLAY_PAUSE = "play_pause"
