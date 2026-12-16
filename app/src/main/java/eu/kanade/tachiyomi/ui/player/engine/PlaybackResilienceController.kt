@@ -92,3 +92,22 @@ object PlaybackResilienceController {
         }
     }
 }
+
+/**
+ * Orientation preference for [eu.kanade.tachiyomi.ui.player.DonghuaPlayerActivity].
+ * Defaults to [AUTO] so users can watch in portrait or landscape naturally, with 1-tap toggle.
+ */
+enum class PlayerOrientationMode(val prefValue: String, val label: String) {
+    AUTO("auto", "Auto"),
+    PORTRAIT("portrait", "Portrait"),
+    LANDSCAPE("landscape", "Landscape"),
+    ;
+
+    companion object {
+        fun fromPrefValue(value: String?): PlayerOrientationMode =
+            entries.firstOrNull { it.prefValue == value } ?: AUTO
+
+        fun toggleFromCurrent(isCurrentlyPortrait: Boolean): PlayerOrientationMode =
+            if (isCurrentlyPortrait) LANDSCAPE else PORTRAIT
+    }
+}

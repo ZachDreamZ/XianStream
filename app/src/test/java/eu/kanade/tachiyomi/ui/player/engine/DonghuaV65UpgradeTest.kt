@@ -117,4 +117,20 @@ class DonghuaV65UpgradeTest {
         assertEquals(9 to 20, PlaybackResilienceController.clampPipAspectRatio(100, 500))
         assertEquals(235 to 100, PlaybackResilienceController.clampPipAspectRatio(1000, 100))
     }
+
+    @Test
+    fun `PlayerOrientationMode defaults to AUTO and toggles cleanly between portrait and landscape`() {
+        assertEquals(PlayerOrientationMode.AUTO, PlayerOrientationMode.fromPrefValue(null))
+        assertEquals(PlayerOrientationMode.AUTO, PlayerOrientationMode.fromPrefValue("unknown"))
+        assertEquals(PlayerOrientationMode.PORTRAIT, PlayerOrientationMode.fromPrefValue("portrait"))
+        assertEquals(PlayerOrientationMode.LANDSCAPE, PlayerOrientationMode.fromPrefValue("landscape"))
+        assertEquals(
+            PlayerOrientationMode.LANDSCAPE,
+            PlayerOrientationMode.toggleFromCurrent(isCurrentlyPortrait = true),
+        )
+        assertEquals(
+            PlayerOrientationMode.PORTRAIT,
+            PlayerOrientationMode.toggleFromCurrent(isCurrentlyPortrait = false),
+        )
+    }
 }

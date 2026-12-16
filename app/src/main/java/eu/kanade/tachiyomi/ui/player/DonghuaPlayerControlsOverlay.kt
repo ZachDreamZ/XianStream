@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,10 +15,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -78,6 +81,8 @@ internal fun PlayerControlsOverlay(
     skipIntroSec: Int,
     subtitlesEnabled: Boolean,
     audioBoostEnabled: Boolean,
+    isPortrait: Boolean = false,
+    orientationLabel: String = "Portrait",
     resizeLabel: String,
     videoFormatBadge: String?,
     fidelityBadge: String?,
@@ -93,6 +98,7 @@ internal fun PlayerControlsOverlay(
     onToggleSubtitles: () -> Unit,
     onToggleAudioBoost: () -> Unit,
     onCycleResizeMode: () -> Unit,
+    onToggleOrientation: () -> Unit = {},
     onDownloadOffline: () -> Unit,
     onPauseOfflineDownload: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -132,51 +138,25 @@ internal fun PlayerControlsOverlay(
                 .padding(horizontal = 14.dp, vertical = 8.dp)
                 .align(Alignment.TopCenter),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = onBack) {
-                    Text("← Back", color = Color.White, fontWeight = FontWeight.SemiBold)
+            val isCompletedOffline = isPlayingOffline ||
+                downloadTask?.status == OfflineDownloadStatus.COMPLETED
+            val dlIcon = when {
+                isCompletedOffline -> null
+                downloadTask?.status == OfflineDownloadStatus.PAUSED -> XsIcon.PLAY
+                else -> XsIcon.DOWNLOAD
+            }
+            val dlLabel = when {
+                isCompletedOffline -> "Offline"
+                downloadTask?.status == OfflineDownloadStatus.QUEUED -> "Queued..."
+                downloadTask?.status == OfflineDownloadStatus.DOWNLOADING -> {
+                    val eta = if (downloadTask.etaSeconds > 0L) " · ${downloadTask.etaSeconds}s" else ""
+                    "${downloadTask.progressPercent}% (${downloadTask.activeConnections}x$eta)"
                 }
-                Spacer(modifier = Modifier.width(6.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = donghuaTitle,
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = episodeTitle,
-                        color = Color(0xFFBFCBC7),
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                // One-Tap IDM Offline Download button
-                val isCompletedOffline = isPlayingOffline ||
-                    downloadTask?.status == OfflineDownloadStatus.COMPLETED
-                val dlIcon = when {
-                    isCompletedOffline -> null
-                    downloadTask?.status == OfflineDownloadStatus.PAUSED -> XsIcon.PLAY
-                    else -> XsIcon.DOWNLOAD
-                }
-                val dlLabel = when {
-                    isCompletedOffline -> "Offline"
-                    downloadTask?.status == OfflineDownloadStatus.QUEUED -> "Queued..."
-                    downloadTask?.status == OfflineDownloadStatus.DOWNLOADING -> {
-                        val eta = if (downloadTask.etaSeconds > 0L) " · ${downloadTask.etaSeconds}s" else ""
-                        "${downloadTask.progressPercent}% (${downloadTask.activeConnections}x$eta)"
-                    }
-                    downloadTask?.status == OfflineDownloadStatus.PAUSED -> "Resume DL"
-                    downloadTask?.status == OfflineDownloadStatus.FAILED -> "Retry DL"
-                    else -> "Save Offline"
-                }
+                downloadTask?.status == OfflineDownloadStatus.PAUSED -> "Resume DL"
+                downloadTask?.status == OfflineDownloadStatus.FAILED -> "Retry DL"
+                else -> "Save Offline"
+            }
+            val topActions: @Composable () -> Unit = {
                 TextButton(
                     onClick = {
                         if (downloadTask?.status == OfflineDownloadStatus.DOWNLOADING) {
@@ -205,7 +185,6 @@ internal fun PlayerControlsOverlay(
                     }
                 }
 
-                // Speed selector
                 Box {
                     TextButton(onClick = { speedMenuExpanded = true }) {
                         Text("${playbackSpeed}x", color = MaterialTheme.colorScheme.primary)
@@ -226,7 +205,6 @@ internal fun PlayerControlsOverlay(
                     }
                 }
 
-                // Unified Quality & 60 FPS Sheet trigger
                 TextButton(onClick = onOpenQualitySheet) {
                     Text(
                         text = videoFormatBadge?.substringBefore(" · ")
@@ -246,15 +224,57 @@ internal fun PlayerControlsOverlay(
                         Text("Episodes", color = Color.White)
                     }
                 }
+            }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onBack) {
+                    Text("← Back", color = Color.White, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = donghuaTitle,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = episodeTitle,
+                        color = Color(0xFFBFCBC7),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (!isPortrait) {
+                    topActions()
+                }
                 TextButton(onClick = onEnterPiP) {
                     Text("PiP", color = Color.White)
+                }
+            }
+
+            if (isPortrait) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    topActions()
                 }
             }
 
             // Live Telemetry Pill + Clock / Battery / Finish-Time Strip (left-aligned, clear of right Jade dock)
             Row(
                 modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(start = 12.dp, end = 8.dp, top = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -305,7 +325,7 @@ internal fun PlayerControlsOverlay(
         // Center playback controls (with -1f / +1f frame-step pills when paused)
         Row(
             modifier = Modifier.align(Alignment.Center),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (isPortrait) 12.dp else 20.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
@@ -317,7 +337,10 @@ internal fun PlayerControlsOverlay(
                     text = "-10s",
                     color = Color.White,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.padding(
+                        horizontal = if (isPortrait) 12.dp else 16.dp,
+                        vertical = 12.dp,
+                    ),
                 )
             }
 
@@ -377,7 +400,10 @@ internal fun PlayerControlsOverlay(
                     text = "+10s",
                     color = Color.White,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.padding(
+                        horizontal = if (isPortrait) 12.dp else 16.dp,
+                        vertical = 12.dp,
+                    ),
                 )
             }
         }
@@ -387,7 +413,8 @@ internal fun PlayerControlsOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .navigationBarsPadding()
+                .padding(horizontal = if (isPortrait) 12.dp else 20.dp, vertical = 12.dp),
         ) {
             if (isScrubbing) {
                 Surface(
@@ -515,92 +542,125 @@ internal fun PlayerControlsOverlay(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onLockScreen) {
-                        XianStreamIcon(icon = XsIcon.LOCK, size = 18.dp)
-                    }
-                    TextButton(onClick = onToggleSubtitles) {
+            val utilityButtons: @Composable () -> Unit = {
+                TextButton(onClick = onLockScreen) {
+                    XianStreamIcon(icon = XsIcon.LOCK, size = 18.dp)
+                }
+                TextButton(onClick = onToggleSubtitles) {
+                    Text(
+                        text = "CC",
+                        color = if (subtitlesEnabled) MaterialTheme.colorScheme.primary else Color(0x66FFFFFF),
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                TextButton(onClick = onToggleAudioBoost) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        XianStreamIcon(icon = XsIcon.VOLUME, size = 15.dp)
                         Text(
-                            text = "CC",
-                            color = if (subtitlesEnabled) MaterialTheme.colorScheme.primary else Color(0x66FFFFFF),
-                            fontWeight = FontWeight.Bold,
+                            text = "Boost",
+                            color = if (audioBoostEnabled) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                Color(0xAAFFFFFF)
+                            },
                         )
                     }
-                    TextButton(onClick = onToggleAudioBoost) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            XianStreamIcon(icon = XsIcon.VOLUME, size = 15.dp)
-                            Text(
-                                text = "Boost",
-                                color = if (audioBoostEnabled) {
-                                    MaterialTheme.colorScheme.secondary
-                                } else {
-                                    Color(0xAAFFFFFF)
-                                },
-                            )
-                        }
-                    }
-                    TextButton(onClick = onCycleResizeMode) {
-                        Text(resizeLabel, color = Color.White)
+                }
+                TextButton(onClick = onCycleResizeMode) {
+                    Text(resizeLabel, color = Color.White)
+                }
+                TextButton(onClick = onToggleOrientation) {
+                    Text(
+                        text = orientationLabel,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+
+            val episodeNavButtons: @Composable () -> Unit = {
+                TextButton(
+                    onClick = onPreviousEpisode,
+                    enabled = hasPreviousEpisode,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        XianStreamIcon(icon = XsIcon.PREV, size = 15.dp)
+                        Text(
+                            text = "Prev",
+                            color = if (hasPreviousEpisode) Color.White else Color(0x55FFFFFF),
+                        )
                     }
                 }
 
+                val canSkipOp = durationMs >= 240_000L &&
+                    (currentPositionMs + skipIntroSec * 1000L) < (durationMs - 30_000L)
+                if (canSkipOp) {
+                    Button(
+                        onClick = onSkipIntro,
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                        ),
+                    ) {
+                        Text("Skip OP +${skipIntroSec}s", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                TextButton(
+                    onClick = onNextEpisode,
+                    enabled = hasNextEpisode,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Text(
+                            text = "Next",
+                            color = if (hasNextEpisode) Color.White else Color(0x55FFFFFF),
+                        )
+                        XianStreamIcon(icon = XsIcon.NEXT, size = 15.dp)
+                    }
+                }
+            }
+
+            if (isPortrait) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(
-                        onClick = onPreviousEpisode,
-                        enabled = hasPreviousEpisode,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            XianStreamIcon(icon = XsIcon.PREV, size = 15.dp)
-                            Text(
-                                text = "Prev",
-                                color = if (hasPreviousEpisode) Color.White else Color(0x55FFFFFF),
-                            )
-                        }
+                    episodeNavButtons()
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    utilityButtons()
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        utilityButtons()
                     }
-
-                    val canSkipOp = durationMs >= 240_000L &&
-                        (currentPositionMs + skipIntroSec * 1000L) < (durationMs - 30_000L)
-                    if (canSkipOp) {
-                        Button(
-                            onClick = onSkipIntro,
-                            shape = RoundedCornerShape(20.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.secondary,
-                                contentColor = MaterialTheme.colorScheme.onSecondary,
-                            ),
-                        ) {
-                            Text("Skip OP +${skipIntroSec}s", fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    TextButton(
-                        onClick = onNextEpisode,
-                        enabled = hasNextEpisode,
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Text(
-                                text = "Next",
-                                color = if (hasNextEpisode) Color.White else Color(0x55FFFFFF),
-                            )
-                            XianStreamIcon(icon = XsIcon.NEXT, size = 15.dp)
-                        }
+                        episodeNavButtons()
                     }
                 }
             }
