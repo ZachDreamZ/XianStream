@@ -17,11 +17,16 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-apk:
+    # Untrusted PR code must never receive the persistent release signing key.
+    if: github.repository == 'ZachDreamZ/XianStream' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
     name: Build XianStream APK
+    permissions:
+      contents: write
+      actions: read
     runs-on: 'ubuntu-26.04'
 
     steps:
@@ -50,18 +55,18 @@ jobs:
           APP_KEY_ALIAS: ${{ secrets.XIANSTREAM_APP_KEY_ALIAS }}
           APP_KEY_PASS: ${{ secrets.XIANSTREAM_APP_KEY_PASSWORD }}
         run: |
-          if [ -n "$APP_KS_B64" ]; then
+          if [ -n "$APP_KS_B64" ] && [ -n "$APP_KS_PASS" ]; then
+            umask 077
             mkdir -p "$HOME/.xianstream"
             echo "$APP_KS_B64" | base64 --decode > "$HOME/.xianstream/app-release.jks"
-            echo "USE_PERSISTENT_KEYSTORE=true" >> "$GITHUB_ENV"
             echo "KS_PATH=$HOME/.xianstream/app-release.jks" >> "$GITHUB_ENV"
             echo "KS_PASS=${APP_KS_PASS}" >> "$GITHUB_ENV"
             echo "KEY_ALIAS=${APP_KEY_ALIAS:-xianstream}" >> "$GITHUB_ENV"
             echo "KEY_PASS=${APP_KEY_PASS:-$APP_KS_PASS}" >> "$GITHUB_ENV"
             echo "Loaded persistent app signing keystore from GitHub Secrets."
           else
-            echo "USE_PERSISTENT_KEYSTORE=false" >> "$GITHUB_ENV"
-            echo "Warning: XIANSTREAM_APP_KEYSTORE_B64 not set; falling back to ephemeral debug keystore."
+            echo "::error::Persistent release signing credentials are missing. Refusing to build or publish an incompatible APK."
+            exit 1
           fi
 
       - name: Build Signed Non-Debuggable Release arm64-v8a APK
@@ -69,52 +74,79 @@ jobs:
           ORG_GRADLE_JVMARGS: "-Xmx6g -XX:+UseParallelGC -Dfile.encoding=UTF-8"
           GRADLE_OPTS: "-Dorg.gradle.vfs.watch=false -Dkotlin.daemon.jvmargs=-Xmx3g"
         run: |
-          if [ "$USE_PERSISTENT_KEYSTORE" = "true" ]; then
-            ./gradlew :app:assembleRelease \
-              --build-cache \
-              --parallel \
-              --max-workers=4 \
-              -Dorg.gradle.vfs.watch=false \
-              -PtargetAbi=arm64-v8a \
-              -Penable-updater=true \
-              -Pandroid.injected.signing.store.file="$KS_PATH" \
-              -Pandroid.injected.signing.store.password="$KS_PASS" \
-              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
-              -Pandroid.injected.signing.key.password="$KEY_PASS"
-          else
-            ./gradlew :app:assembleRelease \
-              --build-cache \
-              --parallel \
-              --max-workers=4 \
-              -Dorg.gradle.vfs.watch=false \
-              -PtargetAbi=arm64-v8a \
-              -Penable-updater=true
-          fi
+          set -euo pipefail
+          ./gradlew :app:assembleRelease \
+            --build-cache \
+            --parallel \
+            --max-workers=4 \
+            -Dorg.gradle.vfs.watch=false \
+            -PtargetAbi=arm64-v8a \
+            -Penable-updater=true \
+            -Pandroid.injected.signing.store.file="$KS_PATH" \
+            -Pandroid.injected.signing.store.password="$KS_PASS" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASS"
 
       - name: Compute build commit count & stage APK
         run: |
-          echo "COMMIT_COUNT=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          COMMIT_COUNT=$(git rev-list --count HEAD)
+          test "$COMMIT_COUNT" -gt 97
+          echo "COMMIT_COUNT=$COMMIT_COUNT" >> "$GITHUB_ENV"
           mkdir -p release-apks
           ARM64_APK=$(find app/build/outputs/apk/release -name "*arm64-v8a*.apk" | head -n 1)
-          if [ -z "$ARM64_APK" ]; then
-            ARM64_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          fi
+          test -n "$ARM64_APK"
           cp "$ARM64_APK" release-apks/XianStream-arm64-v8a-release.apk
           ls -lh release-apks/XianStream-arm64-v8a-release.apk
 
-      - name: Upload PR Artifact
-        if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: XianStream-arm64-v8a-release
-          path: release-apks/XianStream-arm64-v8a-release.apk
-          retention-days: 14
+      - name: Verify staged APK signature and package before upload
+        run: |
+          set -euo pipefail
+          APK=release-apks/XianStream-arm64-v8a-release.apk
+          BUILD_TOOLS_DIR=$(find "${ANDROID_HOME:?Android SDK not found}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          REPORT=$("$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$APK")
+          printf '%s\n' "$REPORT"
+          printf '%s\n' "$REPORT" | grep -Fx 'Number of signers: 1'
+          printf '%s\n' "$REPORT" | grep -Ei 'certificate SHA-256 digest: 2816e62fcb030110289a4b6e8d4f9803134d8f9337a58c75fdb0dd5013fa4d26$'
+          BADGING=$("$BUILD_TOOLS_DIR/aapt2" dump badging "$APK")
+          EXPECTED_VERSION_CODE=$(sed -nE 's/^[[:space:]]*versionCode = ([0-9]+)$/\1/p' app/build.gradle.kts)
+          test "$EXPECTED_VERSION_CODE" -gt 39
+          printf '%s\n' "$BADGING" | grep -E "^package: name='app\.xianstream' versionCode='$EXPECTED_VERSION_CODE' versionName='0\.21\.3\.$COMMIT_COUNT' "
+          printf '%s\n' "$BADGING" | grep -Fx "native-code: 'arm64-v8a'"
+          if printf '%s\n' "$BADGING" | grep -q '^application-debuggable'; then
+            echo "::error::Refusing to publish a debuggable application."
+            exit 1
+          fi
+          sha256sum "$APK"
+
+      - name: Require passing Build & Test on the same main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 120); do
+            state=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs" \
+              -f head_sha="$GITHUB_SHA" -f branch="$GITHUB_REF_NAME" -f event=push -f per_page=5 \
+              --jq '.workflow_runs[0] // empty | [.status, .conclusion] | @tsv')
+            if [ "$state" = $'completed\tsuccess' ]; then
+              echo "Exact commit passed Build & Test."
+              exit 0
+            fi
+            if [[ "$state" == completed$'\t'* ]]; then
+              echo "::error::Build & Test did not pass for this commit: $state"
+              exit 1
+            fi
+            sleep 10
+          done
+          echo "::error::Timed out waiting for exact-commit Build & Test."
+          exit 1
 
       - name: Publish to GitHub Releases (In-App Updater Compatible)
-        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: v0.21.3.${{ env.COMMIT_COUNT }}
+          target_commitish: ${{ github.sha }}
           name: XianStream v0.21.3.${{ env.COMMIT_COUNT }}
           body_path: RELEASE_NOTES.md
           files: release-apks/XianStream-arm64-v8a-release.apk

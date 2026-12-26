@@ -1,5 +1,16 @@
 # XianStream Release Notes
 
+## Safer offline downloads & accessible player controls
+
+- Offline video downloads and automatic episode preparation respect the Wi-Fi-only preference, pause safely on low storage, and retain valid download progress when transfers can resume.
+- Player controls have clearer TalkBack labels, larger touch targets, optional system caption styles, and reduced-motion support.
+- Copied diagnostic reports include bounded recent playback failures and recovery events without stream URLs or credentials.
+- Explicit Media3 API opt-ins and full Android debug lint verification improve maintenance reliability.
+
+This release retains the existing app package and release signing certificate for in-app updates.
+
+---
+
 ## v6.4 — Native Donghua Trackers, AniSkip v2, Offline Vault & Styled ASS Subtitles
 
 ### Added & Fixed
