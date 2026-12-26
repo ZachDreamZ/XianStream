@@ -173,6 +173,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
+@OptIn(UnstableApi::class)
 class DonghuaPlayerActivity : BaseActivity() {
 
     private val viewModel by viewModels<DonghuaPlayerViewModel> { appGraph.viewModelFactory }
@@ -2799,7 +2800,6 @@ class DonghuaPlayerActivity : BaseActivity() {
             .build()
     }
 
-    @OptIn(UnstableApi::class)
     companion object {
         private const val PREFS_PLAYER_UI = "xianstream_player_ui_prefs"
         private const val KEY_ORIENTATION_MODE = "player_orientation_mode"
