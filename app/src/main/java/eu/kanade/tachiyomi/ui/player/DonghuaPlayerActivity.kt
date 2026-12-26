@@ -2742,6 +2742,7 @@ class DonghuaPlayerActivity : BaseActivity() {
         }
     }
 
+    @OptIn(UnstableApi::class)
     private fun buildMediaItem(
         video: Video,
         episodeId: Long? = null,
@@ -2798,6 +2799,7 @@ class DonghuaPlayerActivity : BaseActivity() {
             .build()
     }
 
+    @OptIn(UnstableApi::class)
     companion object {
         private const val PREFS_PLAYER_UI = "xianstream_player_ui_prefs"
         private const val KEY_ORIENTATION_MODE = "player_orientation_mode"
