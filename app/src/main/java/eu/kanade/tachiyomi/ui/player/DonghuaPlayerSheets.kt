@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -39,6 +40,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,11 +69,15 @@ import eu.kanade.tachiyomi.ui.player.engine.WarmFilterPreset
 import tachiyomi.domain.chapter.model.Chapter
 import java.util.Locale
 
+private fun Modifier.sheetAction(onClick: () -> Unit): Modifier =
+    sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable(role = Role.Button, onClick = onClick)
+
 @Composable
 internal fun BoxScope.CinemaSettingsSheet(
     visible: Boolean,
     skipIntroSecState: Int,
     subtitleGoldState: Boolean,
+    followSystemCaptionStyle: Boolean,
     autoPlayNextEnabled: Boolean,
     subtitleScaleState: Int,
     subtitleEdgeStyle: SubtitleEdgeStyle,
@@ -89,6 +97,7 @@ internal fun BoxScope.CinemaSettingsSheet(
     onClose: () -> Unit,
     onSelectSkipIntro: (Int) -> Unit,
     onToggleSubtitleGold: () -> Unit,
+    onToggleSystemCaptionStyle: () -> Unit,
     onToggleAutoPlayNext: () -> Unit,
     onCycleSubtitleScale: () -> Unit,
     onCycleSubtitleEdgeStyle: () -> Unit,
@@ -149,16 +158,22 @@ internal fun BoxScope.CinemaSettingsSheet(
                         text = "✕",
                         color = Color(0xFFA9C4BE),
                         modifier = Modifier
-                            .clickable(onClick = onClose)
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .clickable(role = Role.Button, onClickLabel = "Close settings", onClick = onClose)
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     listOf(60, 85, 90, 120).forEach { sec ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = if (skipIntroSecState == sec) Color(0xDD0F6B50) else Color(0xFF141C1F),
-                            modifier = Modifier.clickable { onSelectSkipIntro(sec) },
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .semantics { selected = skipIntroSecState == sec }
+                                .clickable(role = Role.Button) { onSelectSkipIntro(sec) },
                         ) {
                             Text(
                                 text = "OP ${sec}s",
@@ -169,11 +184,22 @@ internal fun BoxScope.CinemaSettingsSheet(
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(onClick = onToggleSystemCaptionStyle) {
+                    val label = if (followSystemCaptionStyle) {
+                        "System caption style: ON (standard tracks)"
+                    } else {
+                        "System caption style: OFF"
+                    }
+                    Text(label)
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = if (subtitleGoldState) Color(0xDD0F6B50) else Color(0xFF141C1F),
-                        modifier = Modifier.clickable(onClick = onToggleSubtitleGold),
+                        modifier = Modifier.sheetAction(onClick = onToggleSubtitleGold),
                     ) {
                         Text(
                             text = if (subtitleGoldState) "Subs: Gold" else "Subs: White",
@@ -185,7 +211,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = if (autoPlayNextEnabled) Color(0xDD0F6B50) else Color(0xFF141C1F),
-                        modifier = Modifier.clickable(onClick = onToggleAutoPlayNext),
+                        modifier = Modifier.sheetAction(onClick = onToggleAutoPlayNext),
                     ) {
                         Text(
                             text = if (autoPlayNextEnabled) "Up Next: ON" else "Up Next: OFF",
@@ -197,7 +223,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = Color(0xFF141C1F),
-                        modifier = Modifier.clickable(onClick = onCycleSubtitleScale),
+                        modifier = Modifier.sheetAction(onClick = onCycleSubtitleScale),
                     ) {
                         Text(
                             text = "Size: $subtitleScaleState%",
@@ -215,7 +241,9 @@ internal fun BoxScope.CinemaSettingsSheet(
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = if (fidelityPreset == preset) Color(0xDD0F6B50) else Color(0xFF141C1F),
-                            modifier = Modifier.clickable { onSelectFidelity(preset) },
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .semantics { selected = fidelityPreset == preset }
+                                .clickable(role = Role.Button) { onSelectFidelity(preset) },
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -232,12 +260,17 @@ internal fun BoxScope.CinemaSettingsSheet(
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     CinemaAudioPreset.entries.forEach { preset ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = if (audioPreset == preset) Color(0xDD0F6B50) else Color(0xFF141C1F),
-                            modifier = Modifier.clickable { onSelectAudioPreset(preset) },
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .semantics { selected = audioPreset == preset }
+                                .clickable(role = Role.Button) { onSelectAudioPreset(preset) },
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -254,7 +287,10 @@ internal fun BoxScope.CinemaSettingsSheet(
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = if (abLoopState !is AbLoopState.Inactive) {
@@ -262,7 +298,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                         } else {
                             Color(0xFF141C1F)
                         },
-                        modifier = Modifier.clickable(onClick = onToggleAbLoop),
+                        modifier = Modifier.sheetAction(onClick = onToggleAbLoop),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -284,7 +320,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = Color(0xFF141C1F),
-                        modifier = Modifier.clickable(onClick = onCaptureFrame),
+                        modifier = Modifier.sheetAction(onClick = onCaptureFrame),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -302,7 +338,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = if (showDiagnosticsSheet) Color(0xDD0F6B50) else Color(0xFF141C1F),
-                        modifier = Modifier.clickable(onClick = onToggleDiagnostics),
+                        modifier = Modifier.sheetAction(onClick = onToggleDiagnostics),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -318,11 +354,14 @@ internal fun BoxScope.CinemaSettingsSheet(
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = Color(0xFF141C1F),
-                        modifier = Modifier.clickable(onClick = onCycleSubtitleEdgeStyle),
+                        modifier = Modifier.sheetAction(onClick = onCycleSubtitleEdgeStyle),
                     ) {
                         Text(
                             text = "Sub: ${subtitleEdgeStyle.badge}",
@@ -334,7 +373,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = Color(0xFF141C1F),
-                        modifier = Modifier.clickable(onClick = onCycleSubtitlePadding),
+                        modifier = Modifier.sheetAction(onClick = onCycleSubtitlePadding),
                     ) {
                         Text(
                             text = "Pos: $subtitleBottomPaddingPct%",
@@ -346,7 +385,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = if (nightDimmerPercent > 0) Color(0xDD0F6B50) else Color(0xFF141C1F),
-                        modifier = Modifier.clickable(onClick = onCycleNightDimmer),
+                        modifier = Modifier.sheetAction(onClick = onCycleNightDimmer),
                     ) {
                         Text(
                             text = if (nightDimmerPercent > 0) "Dim: $nightDimmerPercent%" else "Dim: OFF",
@@ -356,7 +395,10 @@ internal fun BoxScope.CinemaSettingsSheet(
                         )
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = if (warmFilterPreset != WarmFilterPreset.OFF) {
@@ -364,7 +406,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                         } else {
                             Color(0xFF141C1F)
                         },
-                        modifier = Modifier.clickable(onClick = onCycleWarmFilter),
+                        modifier = Modifier.sheetAction(onClick = onCycleWarmFilter),
                     ) {
                         Text(
                             text = warmFilterPreset.badge,
@@ -376,7 +418,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = Color(0xFF141C1F),
-                        modifier = Modifier.clickable(onClick = onAddSceneBookmark),
+                        modifier = Modifier.sheetAction(onClick = onAddSceneBookmark),
                     ) {
                         Text(
                             text = "+ Mark",
@@ -389,7 +431,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = if (isCastActive) Color(0xDD0F6B50) else Color(0xFF141C1F),
-                        modifier = Modifier.clickable(onClick = onCastToTv),
+                        modifier = Modifier.sheetAction(onClick = onCastToTv),
                     ) {
                         Text(
                             text = if (isCastActive) "Cast: ON" else "Cast TV",
@@ -408,7 +450,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = Color(0xFF141C1F),
-                        modifier = Modifier.clickable { onStepAudioSync(-1) },
+                        modifier = Modifier.sheetAction { onStepAudioSync(-1) },
                     ) {
                         Text(
                             text = "-25ms",
@@ -420,7 +462,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = if (audioSyncOffsetMs != 0) Color(0xDD0F6B50) else Color(0xFF141C1F),
-                        modifier = Modifier.clickable(onClick = onResetAudioSync),
+                        modifier = Modifier.sheetAction(onClick = onResetAudioSync),
                     ) {
                         Text(
                             text = SyncOffsetController.formatOffsetBadge("BT Sync", audioSyncOffsetMs),
@@ -433,7 +475,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = Color(0xFF141C1F),
-                        modifier = Modifier.clickable { onStepAudioSync(1) },
+                        modifier = Modifier.sheetAction { onStepAudioSync(1) },
                     ) {
                         Text(
                             text = "+25ms",
@@ -451,7 +493,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = Color(0xFF141C1F),
-                        modifier = Modifier.clickable { onStepSubtitleSync(-1) },
+                        modifier = Modifier.sheetAction { onStepSubtitleSync(-1) },
                     ) {
                         Text(
                             text = "-0.1s",
@@ -463,7 +505,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = if (subtitleOffsetMs != 0) Color(0xDD0F6B50) else Color(0xFF141C1F),
-                        modifier = Modifier.clickable(onClick = onResetSubtitleSync),
+                        modifier = Modifier.sheetAction(onClick = onResetSubtitleSync),
                     ) {
                         Text(
                             text = SyncOffsetController.formatOffsetBadge("Sub", subtitleOffsetMs),
@@ -476,7 +518,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = Color(0xFF141C1F),
-                        modifier = Modifier.clickable { onStepSubtitleSync(1) },
+                        modifier = Modifier.sheetAction { onStepSubtitleSync(1) },
                     ) {
                         Text(
                             text = "+0.1s",
@@ -488,7 +530,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = Color(0xFF142220),
-                        modifier = Modifier.clickable(onClick = onLoadExternalSubtitle),
+                        modifier = Modifier.sheetAction(onClick = onLoadExternalSubtitle),
                     ) {
                         Text(
                             text = "+ Load Sub",
@@ -501,7 +543,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = if (dualSubLoaded) Color(0xDD0F6B50) else Color(0xFF142220),
-                        modifier = Modifier.clickable(onClick = onLoadOrClearDualSub),
+                        modifier = Modifier.sheetAction(onClick = onLoadOrClearDualSub),
                     ) {
                         Text(
                             text = if (dualSubLoaded) "Dual: ON ✕" else "+ Dual Sub",
@@ -520,7 +562,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = if (cinemaColorPreset == preset) Color(0xDD0F6B50) else Color(0xFF141C1F),
-                            modifier = Modifier.clickable { onSelectColorPreset(preset) },
+                            modifier = Modifier.sheetAction { onSelectColorPreset(preset) },
                         ) {
                             Text(
                                 text = preset.badge,
@@ -538,7 +580,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = Color(0xFF141C1F),
-                        modifier = Modifier.clickable(onClick = onMarkOpStart),
+                        modifier = Modifier.sheetAction(onClick = onMarkOpStart),
                     ) {
                         Text(
                             text = "OP Start",
@@ -550,7 +592,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = Color(0xFF141C1F),
-                        modifier = Modifier.clickable(onClick = onMarkOpEnd),
+                        modifier = Modifier.sheetAction(onClick = onMarkOpEnd),
                     ) {
                         Text(
                             text = "OP End",
@@ -562,7 +604,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = Color(0xFF141C1F),
-                        modifier = Modifier.clickable(onClick = onMarkEdStart),
+                        modifier = Modifier.sheetAction(onClick = onMarkEdStart),
                     ) {
                         Text(
                             text = "ED Start",
@@ -574,7 +616,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = Color(0xFF141C1F),
-                        modifier = Modifier.clickable(onClick = onClearCustomMarkers),
+                        modifier = Modifier.sheetAction(onClick = onClearCustomMarkers),
                     ) {
                         Text(
                             text = "Clear",
@@ -586,7 +628,7 @@ internal fun BoxScope.CinemaSettingsSheet(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = if (backgroundAudioEnabled) Color(0xDD0F6B50) else Color(0xFF141C1F),
-                        modifier = Modifier.clickable(onClick = onToggleBackgroundAudio),
+                        modifier = Modifier.sheetAction(onClick = onToggleBackgroundAudio),
                     ) {
                         Text(
                             text = if (backgroundAudioEnabled) "Bg Audio: ON" else "Bg Audio: OFF",
@@ -641,13 +683,19 @@ internal fun BoxScope.StreamDiagnosticsSheet(
                         color = Color(0xFFE8C06A),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.clickable(onClick = onCopyReport),
+                        modifier = Modifier.sizeIn(
+                            minWidth = 48.dp,
+                            minHeight = 48.dp,
+                        ).clickable(role = Role.Button, onClickLabel = "Copy telemetry report", onClick = onCopyReport),
                     )
                     Text(
                         text = "✕",
                         color = Color.White,
                         style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.clickable(onClick = onClose),
+                        modifier = Modifier.sizeIn(
+                            minWidth = 48.dp,
+                            minHeight = 48.dp,
+                        ).clickable(role = Role.Button, onClickLabel = "Close telemetry", onClick = onClose),
                     )
                 }
                 Text(

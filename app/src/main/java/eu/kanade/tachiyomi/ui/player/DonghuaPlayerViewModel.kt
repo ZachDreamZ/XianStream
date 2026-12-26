@@ -1,8 +1,6 @@
 package eu.kanade.tachiyomi.ui.player
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -27,6 +25,7 @@ import eu.kanade.tachiyomi.ui.player.engine.ConnectionPreWarmer
 import eu.kanade.tachiyomi.ui.player.engine.CrossExtensionMirrorResolver
 import eu.kanade.tachiyomi.ui.player.engine.IdmOfflineVideoDownloader
 import eu.kanade.tachiyomi.ui.player.engine.LearnedOpWindow
+import eu.kanade.tachiyomi.ui.player.engine.OfflineTransferGuard
 import eu.kanade.tachiyomi.ui.player.engine.VideoCacheManager
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationPreferences
 import eu.kanade.tachiyomi.ui.player.engine.WatchProgressTracker
@@ -75,6 +74,7 @@ class DonghuaPlayerViewModel(
     private val getTracks: GetTracks,
     private val videoCacheManager: VideoCacheManager,
     private val offlineDownloader: IdmOfflineVideoDownloader,
+    private val transferGuard: OfflineTransferGuard,
     private val connectionPreWarmer: ConnectionPreWarmer,
     private val videoPrefs: VideoOptimizationPreferences,
 ) : ViewModel() {
@@ -204,7 +204,7 @@ class DonghuaPlayerViewModel(
 
     fun getTotalOfflineStorageBytes(): Long = offlineDownloader.getTotalOfflineStorageBytes()
 
-    fun queueNextEpisodesOffline(count: Int) {
+    fun queueNextEpisodesOffline(count: Int, automatic: Boolean = false) {
         if (count <= 0) return
         val current = _state.value.currentEpisode ?: return
         val donghua = _state.value.donghua ?: return
@@ -218,6 +218,10 @@ class DonghuaPlayerViewModel(
 
         viewModelScope.launch(Dispatchers.IO) {
             for (ep in candidates) {
+                transferGuard.networkBlock(automatic)?.let { reason ->
+                    _state.update { it.copy(fallbackBannerMessage = reason.message) }
+                    return@launch
+                }
                 val vids = connectionPreWarmer.getCachedVideos(ep.id)
                     ?: resolveVideosForEpisode(donghua, ep).also {
                         connectionPreWarmer.putCachedVideos(ep.id, it)
@@ -229,6 +233,7 @@ class DonghuaPlayerViewModel(
                         episodeName = ep.name,
                         video = video,
                         fallbackVideos = vids.drop(1),
+                        automatic = automatic,
                     )
                 }
             }
@@ -283,6 +288,10 @@ class DonghuaPlayerViewModel(
 
         viewModelScope.launch(Dispatchers.IO) {
             val offlineNext = offlineDownloader.getDownloadedVideo(nextEpisode.id)
+            if (offlineNext == null && transferGuard.networkBlock(automatic = true) != null) {
+                prebufferedNextEpisodeId = null
+                return@launch
+            }
             val resolvedList = if (offlineNext != null) {
                 listOf(offlineNext)
             } else {
@@ -716,11 +725,10 @@ class DonghuaPlayerViewModel(
                         offlineDownloader.deleteDownload(episode.id)
                     }
                     val autoNextCount = videoPrefs.autoDownloadNextCount.get().coerceIn(0, 5)
-                    if (autoNextCount > 0 && autoQueuedEpisodeIds.add(episode.id)) {
-                        val wifiOk = !videoPrefs.autoDownloadWifiOnly.get() || isUnmeteredWifi()
-                        if (wifiOk) {
-                            queueNextEpisodesOffline(autoNextCount)
-                        }
+                    if (autoNextCount > 0 && transferGuard.networkBlock(automatic = true) == null &&
+                        autoQueuedEpisodeIds.add(episode.id)
+                    ) {
+                        queueNextEpisodesOffline(autoNextCount, automatic = true)
                     }
                 }
             } catch (e: Exception) {
@@ -754,16 +762,6 @@ class DonghuaPlayerViewModel(
                 }
             }
         }
-    }
-
-    private fun isUnmeteredWifi(): Boolean {
-        return runCatching {
-            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                ?: return false
-            val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-        }.getOrDefault(false)
     }
 
     private fun isDirectVideoUrl(url: String): Boolean {

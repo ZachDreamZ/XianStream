@@ -64,6 +64,10 @@ class VideoOptimizationPreferences(
     val autoSkipIntro: Preference<Boolean> =
         preferenceStore.getBoolean("video_auto_skip_intro", false)
 
+    /** Opt in to Android system caption style for standard player tracks. */
+    val followSystemCaptionStyle: Preference<Boolean> =
+        preferenceStore.getBoolean("video_follow_system_caption_style", false)
+
     /** Subtitle font scale percentage (75% – 150%) */
     val subtitleScalePercent: Preference<Int> =
         preferenceStore.getInt("video_subtitle_scale_percent", 100)

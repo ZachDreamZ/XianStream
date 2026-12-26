@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -48,6 +49,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -152,12 +157,26 @@ internal fun PlayerControlsOverlay(
                     val eta = if (downloadTask.etaSeconds > 0L) " · ${downloadTask.etaSeconds}s" else ""
                     "${downloadTask.progressPercent}% (${downloadTask.activeConnections}x$eta)"
                 }
-                downloadTask?.status == OfflineDownloadStatus.PAUSED -> "Resume DL"
+                downloadTask?.status == OfflineDownloadStatus.PAUSED -> when (downloadTask.errorMessage) {
+                    "Paused: waiting for unmetered Wi-Fi" -> "Paused: Wi-Fi"
+                    "Paused: no network connection" -> "Paused: offline"
+                    "Paused: free up storage to continue" -> "Paused: storage"
+                    else -> "Resume DL"
+                }
                 downloadTask?.status == OfflineDownloadStatus.FAILED -> "Retry DL"
                 else -> "Save Offline"
             }
             val topActions: @Composable () -> Unit = {
                 TextButton(
+                    enabled = !isCompletedOffline && downloadTask?.status != OfflineDownloadStatus.QUEUED,
+                    modifier = Modifier.semantics {
+                        contentDescription = when (downloadTask?.status) {
+                            OfflineDownloadStatus.DOWNLOADING -> "Pause offline download"
+                            OfflineDownloadStatus.PAUSED, OfflineDownloadStatus.FAILED -> "Resume offline download"
+                            else -> "Save offline"
+                        }
+                        stateDescription = dlLabel
+                    },
                     onClick = {
                         if (downloadTask?.status == OfflineDownloadStatus.DOWNLOADING) {
                             onPauseOfflineDownload()
@@ -325,13 +344,16 @@ internal fun PlayerControlsOverlay(
         // Center playback controls (with -1f / +1f frame-step pills when paused)
         Row(
             modifier = Modifier.align(Alignment.Center),
-            horizontalArrangement = Arrangement.spacedBy(if (isPortrait) 12.dp else 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (isPortrait) 4.dp else 20.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
                 shape = CircleShape,
                 color = Color(0x88141C1F),
-                modifier = Modifier.clickable(onClick = onSeekBackward),
+                modifier = Modifier.sizeIn(
+                    minWidth = 48.dp,
+                    minHeight = 48.dp,
+                ).clickable(role = Role.Button, onClickLabel = "Seek backward 10 seconds", onClick = onSeekBackward),
             ) {
                 Text(
                     text = "-10s",
@@ -348,7 +370,12 @@ internal fun PlayerControlsOverlay(
                 Surface(
                     shape = CircleShape,
                     color = Color(0xAA09100F),
-                    modifier = Modifier.clickable { onStepFrame(false) },
+                    modifier = Modifier.sizeIn(
+                        minWidth = 48.dp,
+                        minHeight = 48.dp,
+                    ).clickable(role = Role.Button, onClickLabel = "Previous frame") {
+                        onStepFrame(false)
+                    },
                 ) {
                     Text(
                         text = "-1f",
@@ -365,7 +392,11 @@ internal fun PlayerControlsOverlay(
                 color = Color(0xEE0B1312),
                 modifier = Modifier
                     .size(64.dp)
-                    .clickable(onClick = onTogglePlayPause),
+                    .semantics {
+                        contentDescription = if (isPlaying) "Pause" else "Play"
+                        stateDescription = if (isPlaying) "Playing" else "Paused"
+                    }
+                    .clickable(role = Role.Button, onClick = onTogglePlayPause),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     XianStreamIcon(
@@ -379,7 +410,12 @@ internal fun PlayerControlsOverlay(
                 Surface(
                     shape = CircleShape,
                     color = Color(0xAA09100F),
-                    modifier = Modifier.clickable { onStepFrame(true) },
+                    modifier = Modifier.sizeIn(
+                        minWidth = 48.dp,
+                        minHeight = 48.dp,
+                    ).clickable(role = Role.Button, onClickLabel = "Next frame") {
+                        onStepFrame(true)
+                    },
                 ) {
                     Text(
                         text = "+1f",
@@ -394,7 +430,10 @@ internal fun PlayerControlsOverlay(
             Surface(
                 shape = CircleShape,
                 color = Color(0x88141C1F),
-                modifier = Modifier.clickable(onClick = onSeekForward),
+                modifier = Modifier.sizeIn(
+                    minWidth = 48.dp,
+                    minHeight = 48.dp,
+                ).clickable(role = Role.Button, onClickLabel = "Seek forward 10 seconds", onClick = onSeekForward),
             ) {
                 Text(
                     text = "+10s",
@@ -484,7 +523,7 @@ internal fun PlayerControlsOverlay(
                         onValueChange = onScrub,
                         onValueChangeFinished = onScrubFinished,
                         valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Playback position" },
                         colors = SliderDefaults.colors(
                             thumbColor = MaterialTheme.colorScheme.primary,
                             activeTrackColor = MaterialTheme.colorScheme.primary,
@@ -543,17 +582,36 @@ internal fun PlayerControlsOverlay(
             }
 
             val utilityButtons: @Composable () -> Unit = {
-                TextButton(onClick = onLockScreen) {
+                TextButton(
+                    onClick = onLockScreen,
+                    modifier = Modifier.semantics {
+                        contentDescription = "Lock controls"
+                    },
+                ) {
                     XianStreamIcon(icon = XsIcon.LOCK, size = 18.dp)
                 }
-                TextButton(onClick = onToggleSubtitles) {
+                TextButton(
+                    onClick = onToggleSubtitles,
+                    modifier = Modifier.semantics {
+                        contentDescription = "Subtitles"
+                        stateDescription =
+                            if (subtitlesEnabled) "On" else "Off"
+                    },
+                ) {
                     Text(
                         text = "CC",
                         color = if (subtitlesEnabled) MaterialTheme.colorScheme.primary else Color(0x66FFFFFF),
                         fontWeight = FontWeight.Bold,
                     )
                 }
-                TextButton(onClick = onToggleAudioBoost) {
+                TextButton(
+                    onClick = onToggleAudioBoost,
+                    modifier = Modifier.semantics {
+                        contentDescription =
+                            "Audio boost"
+                        stateDescription = if (audioBoostEnabled) "On" else "Off"
+                    },
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),

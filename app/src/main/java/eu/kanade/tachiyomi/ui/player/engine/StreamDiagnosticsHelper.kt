@@ -6,23 +6,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import java.util.Locale
 
-/**
- * Real-time empirical stream & hardware telemetry snapshot ("Stats for Nerds").
- */
-data class StreamDiagnosticsSnapshot(
-    val videoSpec: String,
-    val videoCodec: String,
-    val videoBitrate: String,
-    val audioSpec: String,
-    val audioCodec: String,
-    val droppedFrames: Int,
-    val transportSpec: String,
-    val bufferAheadSec: Long,
-    val hedgedSaves: Int,
-    val fidelityLabel: String,
-    val audioPresetLabel: String,
-)
-
 object StreamDiagnosticsHelper {
 
     @OptIn(UnstableApi::class)
@@ -91,7 +74,7 @@ object StreamDiagnosticsHelper {
             raw.contains("ac-3") || raw.contains("eac3") -> "Dolby Digital"
             raw.contains("flac") -> "FLAC"
             raw.isBlank() -> "Unknown"
-            else -> raw.substringAfter('/').uppercase()
+            else -> "Unknown"
         }
     }
 
@@ -121,12 +104,10 @@ object StreamDiagnosticsHelper {
         return if (mb >= 1.0) String.format(Locale.US, "%.1f MB/s", mb) else "${bytesPerSec / 1024L} KB/s"
     }
 
-    fun formatClipboardReport(s: StreamDiagnosticsSnapshot): String = buildString {
-        appendLine("XianStream Cinema Telemetry Report")
-        appendLine("Video: ${s.videoSpec} (${s.videoCodec}, ${s.videoBitrate})")
-        appendLine("Audio: ${s.audioSpec} (${s.audioCodec}) · DSP: ${s.audioPresetLabel}")
-        appendLine("Transport: ${s.transportSpec}")
-        appendLine("Buffer: +${s.bufferAheadSec}s · Hedged Saves: ${s.hedgedSaves} · Dropped: ${s.droppedFrames}")
-        append("Fidelity: ${s.fidelityLabel}")
-    }
+    fun formatClipboardReport(
+        s: StreamDiagnosticsSnapshot,
+        appVersion: String? = null,
+        libraryExtensionVersion: String? = null,
+        history: PlaybackDiagnosticHistory? = null,
+    ): String = StreamDiagnosticsReport.formatClipboardReport(s, appVersion, libraryExtensionVersion, history)
 }

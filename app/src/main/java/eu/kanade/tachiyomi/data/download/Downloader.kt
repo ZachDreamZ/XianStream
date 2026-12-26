@@ -16,6 +16,7 @@ import eu.kanade.tachiyomi.source.VideoSource
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.player.engine.IdmOfflineVideoDownloader
+import eu.kanade.tachiyomi.ui.player.engine.OfflineTransferGuard
 import eu.kanade.tachiyomi.util.storage.DiskUtil
 import eu.kanade.tachiyomi.util.storage.DiskUtil.NOMEDIA_FILE
 import eu.kanade.tachiyomi.util.storage.saveTo
@@ -93,6 +94,7 @@ class Downloader(
     private val store: DownloadStore,
     private val notifier: DownloadNotifier,
     private val offlineDownloader: IdmOfflineVideoDownloader,
+    private val transferGuard: OfflineTransferGuard,
 ) {
     /**
      * Queue where active downloads are kept.
@@ -541,6 +543,7 @@ class Downloader(
         }
 
         try {
+            transferGuard.requireNetwork()
             val videoSource = download.source as VideoSource
             val videos = videoSource.getVideoList(download.chapter.toSChapter())
             if (videos.isEmpty()) {

@@ -38,6 +38,7 @@ class VideoCacheManager(
     private val context: Context,
     private val networkHelper: NetworkHelper,
     private val preferences: VideoOptimizationPreferences,
+    private val transferGuard: OfflineTransferGuard,
 ) {
     private val prebufferScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activePrebufferJob = AtomicReference<Job?>(null)
@@ -89,7 +90,7 @@ class VideoCacheManager(
      * into [simpleCache] so switching to the next episode starts instantly with 0 ms buffering.
      */
     fun prebufferNextEpisode(video: Video, prebufferBytes: Long = DEFAULT_NEXT_EP_PREBUFFER_BYTES) {
-        if (!preferences.nextEpisodePrebuffer.get()) return
+        if (!preferences.nextEpisodePrebuffer.get() || !mayPrebuffer()) return
         val url = video.videoUrl ?: video.url
         if (url.startsWith("content://") || url.startsWith("file://")) return
 
@@ -100,6 +101,11 @@ class VideoCacheManager(
                         okHttpClient = videoOkHttpClient,
                         cache = simpleCache,
                         parallelConnections = preferences.idmParallelConnections.get().coerceIn(2, 8),
+                        mayPrefetch = ::mayPrebuffer,
+                        mayCacheBytes = { bytes ->
+                            OfflineTransferPolicy.storageBlock(context.cacheDir.usableSpace, bytes) ==
+                                null
+                        },
                     )
                     try {
                         prefetcher.prefetchInitialSegments(
@@ -114,7 +120,7 @@ class VideoCacheManager(
                     // Range pre-warm first N megabytes directly into SimpleCache
                     val chunkSize = 1024 * 1024L
                     var offset = 0L
-                    while (offset < prebufferBytes) {
+                    while (offset < prebufferBytes && mayPrebuffer()) {
                         val end = (offset + chunkSize - 1).coerceAtMost(prebufferBytes - 1)
                         val reqBuilder = Request.Builder()
                             .url(url)
@@ -126,8 +132,11 @@ class VideoCacheManager(
                         }
                         videoOkHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
                             if (resp.code != 206) return@launch
-                            val bytes = resp.body.bytes()
-                            if (bytes.isEmpty()) return@launch
+                            val bytes =
+                                readGuardedPrefetch(resp.body.byteStream(), ::mayPrebuffer, chunkSize.toInt())
+                                    ?: return@launch
+                            if (bytes.isEmpty() || !mayPrebuffer()) return@launch
+                            transferGuard.requireSpace(context.cacheDir, bytes.size.toLong())
                             writeChunkToCache(url, offset, bytes)
                             if (bytes.size < chunkSize) return@launch
                         }
@@ -140,6 +149,9 @@ class VideoCacheManager(
         }
         activePrebufferJob.getAndSet(newJob)?.cancel()
     }
+
+    private fun mayPrebuffer(): Boolean = transferGuard.networkBlock(automatic = true) == null &&
+        OfflineTransferPolicy.storageBlock(context.cacheDir.usableSpace) == null
 
     internal fun writeChunkToCache(cacheKey: String, position: Long, data: ByteArray) {
         if (data.isEmpty()) return

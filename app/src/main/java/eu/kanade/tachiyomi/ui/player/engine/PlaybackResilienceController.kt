@@ -71,8 +71,9 @@ object PlaybackResilienceController {
         isPlaying: Boolean,
         anySheetOpen: Boolean,
         isScrubbing: Boolean,
+        touchExplorationEnabled: Boolean = false,
     ): Boolean {
-        return controlsVisible && isPlaying && !anySheetOpen && !isScrubbing
+        return controlsVisible && isPlaying && !anySheetOpen && !isScrubbing && !touchExplorationEnabled
     }
 
     /**
