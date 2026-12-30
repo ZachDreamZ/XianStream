@@ -1,7 +1,9 @@
 # XianStream Release Notes
 
-## Playback skip markers, documentation, and unused reader cleanup
+## Faster playback start, skip-marker fixes, and cleanup
 
+- Online videos start sooner by streaming initial bytes straight to the player, keeping read-ahead downloads from competing with startup, recovering from stalled or dropped connections, and canceling unused connections on seek or close.
+- HLS streams wait until playback is ready before prefetching upcoming segments, and resume prefetching from your current playback position instead of restarting from the beginning.
 - Broken intro and ending chapter timestamps are ignored, so playback no longer skips the wrong scene or jumps ahead incorrectly.
 - The README now matches the default extension installer. Release builds can switch to the Private installer, including on Huawei devices.
 - Unused manga reader screens were removed. Episodes still open in the player.

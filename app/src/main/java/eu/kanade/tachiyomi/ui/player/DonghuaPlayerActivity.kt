@@ -179,6 +179,8 @@ class DonghuaPlayerActivity : BaseActivity() {
     private val viewModel by viewModels<DonghuaPlayerViewModel> { appGraph.viewModelFactory }
     private var exoPlayer: ExoPlayer? = null
     private var hlsPrefetcher: HlsSegmentPrefetcher? = null
+    private var pendingHlsPrefetchUrl: String? = null
+    private var pendingHlsPrefetchHeaders: Headers? = null
     private val cinemaAudioEngine = CinemaAudioEngine()
     private val mediaSessionController = PlayerMediaSessionController()
     private var thermalCasGuard: ThermalCasGuard? = null
@@ -294,6 +296,8 @@ class DonghuaPlayerActivity : BaseActivity() {
         castProxyServer = null
         hlsPrefetcher?.release()
         hlsPrefetcher = null
+        pendingHlsPrefetchUrl = null
+        pendingHlsPrefetchHeaders = null
         exoPlayer?.release()
         exoPlayer = null
         super.onDestroy()
@@ -549,6 +553,26 @@ class DonghuaPlayerActivity : BaseActivity() {
 
         val telemetryFlow = remember { MutableStateFlow(IdmStreamTelemetry()) }
         val telemetry by telemetryFlow.collectAsState()
+
+        fun startPendingHlsPrefetch(startPositionMs: Long) {
+            val playlistUrl = pendingHlsPrefetchUrl ?: return
+            if (hlsPrefetcher != null) return
+            val prefetcher = HlsSegmentPrefetcher(
+                okHttpClient = cacheManager.videoOkHttpClient,
+                cache = cacheManager.simpleCache,
+                parallelConnections = videoPrefs.idmParallelConnections.get().coerceIn(2, 16),
+                telemetryFlow = telemetryFlow,
+            )
+            hlsPrefetcher = prefetcher
+            prefetcher.startPrefetching(
+                playlistUrl = playlistUrl,
+                headers = pendingHlsPrefetchHeaders,
+                maxSegmentsAhead = videoPrefs.idmReadAheadChunks.get().coerceIn(6, 32),
+                startPositionMs = startPositionMs,
+            )
+            pendingHlsPrefetchUrl = null
+            pendingHlsPrefetchHeaders = null
+        }
 
         var controlsVisible by remember { mutableStateOf(true) }
         val accessibilityManager = remember { getSystemService(AccessibilityManager::class.java) }
@@ -876,6 +900,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                         durationMs = player.duration.coerceAtLeast(0L)
                         videoFormatBadge = TrackSelectorHelper.formatVideoBadge(player.videoFormat)
                         applyAudioDsp(player.audioSessionId, latestAudioPreset, latestAudioBoost)
+                        startPendingHlsPrefetch(player.currentPosition)
                     } else if (playbackState == Player.STATE_ENDED) {
                         onPersistProgress(player.duration.coerceAtLeast(0L), player.duration.coerceAtLeast(0L))
                         if (latestSleepPreset == SleepTimerPreset.END_OF_EPISODE) {
@@ -1170,21 +1195,15 @@ class DonghuaPlayerActivity : BaseActivity() {
 
             hlsPrefetcher?.release()
             hlsPrefetcher = null
+            pendingHlsPrefetchUrl = null
+            pendingHlsPrefetchHeaders = null
             if (!state.isPlayingOffline && videoPrefs.idmTurboEnabled.get() &&
                 streamUrl.contains(".m3u8", ignoreCase = true)
             ) {
-                val prefetcher = HlsSegmentPrefetcher(
-                    okHttpClient = cacheManager.videoOkHttpClient,
-                    cache = cacheManager.simpleCache,
-                    parallelConnections = videoPrefs.idmParallelConnections.get().coerceIn(2, 16),
-                    telemetryFlow = telemetryFlow,
-                )
-                hlsPrefetcher = prefetcher
-                prefetcher.startPrefetching(
-                    playlistUrl = streamUrl,
-                    headers = video.headers,
-                    maxSegmentsAhead = videoPrefs.idmReadAheadChunks.get().coerceIn(6, 32),
-                )
+                // Prefetch starts after STATE_READY so the first segments are not
+                // competing with the playhead on a shared last-mile pipe.
+                pendingHlsPrefetchUrl = streamUrl
+                pendingHlsPrefetchHeaders = video.headers
             }
 
             val targetMediaId = PlaybackResilienceController.buildMediaId(
