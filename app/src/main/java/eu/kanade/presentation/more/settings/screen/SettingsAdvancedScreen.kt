@@ -34,6 +34,7 @@ import eu.kanade.tachiyomi.network.PREF_DOH_NJALLA
 import eu.kanade.tachiyomi.network.PREF_DOH_QUAD101
 import eu.kanade.tachiyomi.network.PREF_DOH_QUAD9
 import eu.kanade.tachiyomi.network.PREF_DOH_SHECAN
+import eu.kanade.tachiyomi.util.system.WebViewUtil
 import eu.kanade.tachiyomi.util.system.isReleaseBuildType
 import eu.kanade.tachiyomi.util.system.isShizukuInstalled
 import eu.kanade.tachiyomi.util.system.powerManager
@@ -219,6 +220,7 @@ data object SettingsAdvancedScreen : SearchableSettings {
                     title = stringResource(MR.strings.pref_clear_webview_data),
                     onClick = {
                         try {
+                            WebViewUtil.markWebViewInitialized()
                             WebView(context).run {
                                 setDefaultSettings()
                                 clearCache(true)

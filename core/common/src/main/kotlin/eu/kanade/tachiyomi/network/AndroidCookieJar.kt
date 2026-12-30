@@ -1,13 +1,17 @@
 package eu.kanade.tachiyomi.network
 
 import android.webkit.CookieManager
+import eu.kanade.tachiyomi.util.system.WebViewUtil
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
 
 class AndroidCookieJar : CookieJar {
 
-    private val manager by lazy { CookieManager.getInstance() }
+    private val manager by lazy {
+        WebViewUtil.markWebViewInitialized()
+        CookieManager.getInstance()
+    }
 
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
         val urlString = url.toString()
