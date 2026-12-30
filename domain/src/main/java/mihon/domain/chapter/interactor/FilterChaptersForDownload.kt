@@ -57,13 +57,15 @@ class FilterChaptersForDownload(
     private suspend fun Manga.shouldDownloadNewChapters(): Boolean {
         if (!favorite) return false
 
-        val categories = getCategories.await(id).map { it.id }.ifEmpty { listOf(DEFAULT_CATEGORY_ID) }
-        val includedCategories = downloadPreferences.downloadNewChapterCategories.get().map { it.toLong() }
-        val excludedCategories = downloadPreferences.downloadNewChapterCategoriesExclude.get().map { it.toLong() }
+        val includedCategories = downloadPreferences.downloadNewChapterCategories.get()
+            .mapTo(HashSet()) { it.toLong() }
+        val excludedCategories = downloadPreferences.downloadNewChapterCategoriesExclude.get()
+            .mapTo(HashSet()) { it.toLong() }
+        // Default Download from all categories
+        if (includedCategories.isEmpty() && excludedCategories.isEmpty()) return true
 
+        val categories = getCategories.await(id).map { it.id }.ifEmpty { listOf(DEFAULT_CATEGORY_ID) }
         return when {
-            // Default Download from all categories
-            includedCategories.isEmpty() && excludedCategories.isEmpty() -> true
             // In excluded category
             categories.any { it in excludedCategories } -> false
             // Included category not selected
