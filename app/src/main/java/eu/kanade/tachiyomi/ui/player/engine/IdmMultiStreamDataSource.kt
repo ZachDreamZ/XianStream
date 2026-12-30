@@ -93,6 +93,7 @@ class IdmMultiStreamDataSource(
     private val activeWorkerCount = AtomicInteger(0)
     private val hedgedSaveCount = AtomicInteger(0)
     private val windowBytesDownloaded = AtomicLong(0L)
+    @Volatile
     private var lastSpeedSampleTimeMs = System.currentTimeMillis()
     private var lastReportedSpeedBps = 0L
 
@@ -166,7 +167,7 @@ class IdmMultiStreamDataSource(
             primed = firstOpen,
             armWindowOnComplete = true,
         )
-        publishTelemetry(isIdmActive = true, modeLabel = "IDM v3 ${effectiveLimit.get()}x")
+        publishTelemetry(isIdmActive = true, force = true)
         return bytesRemaining
     }
 
@@ -221,7 +222,7 @@ class IdmMultiStreamDataSource(
             scheduleSlidingWindow(readPosition)
         }
 
-        publishTelemetry(isIdmActive = true, modeLabel = "IDM v3 ${effectiveLimit.get()}x")
+        publishTelemetry(isIdmActive = true)
         return toRead
     }
 
@@ -239,7 +240,7 @@ class IdmMultiStreamDataSource(
             opened = false
             transferEnded()
         }
-        publishTelemetry(isIdmActive = false, modeLabel = "Idle")
+        publishTelemetry(isIdmActive = false, modeLabel = "Idle", force = true)
     }
 
     private fun cancelActiveWork() {
@@ -367,7 +368,7 @@ class IdmMultiStreamDataSource(
         val delegate = okFactory.createDataSource()
         fallbackDataSource = delegate
         val label = if (isManifestUrl(currentUrl)) "IDM v3 HLS" else "OkHttp Direct"
-        publishTelemetry(isIdmActive = isManifestUrl(currentUrl), modeLabel = label)
+        publishTelemetry(isIdmActive = isManifestUrl(currentUrl), modeLabel = label, force = true)
         return delegate.open(dataSpec)
     }
 
@@ -615,10 +616,15 @@ class IdmMultiStreamDataSource(
         return clean.endsWith(".m3u8") || clean.endsWith(".mpd")
     }
 
-    private fun publishTelemetry(isIdmActive: Boolean, modeLabel: String) {
+    private fun publishTelemetry(
+        isIdmActive: Boolean,
+        modeLabel: String? = null,
+        force: Boolean = false,
+    ) {
         val flow = telemetryFlow ?: return
         val now = System.currentTimeMillis()
         val elapsedMs = now - lastSpeedSampleTimeMs
+        if (!force && elapsedMs < 500L) return
         if (elapsedMs >= 500L) {
             val downloaded = windowBytesDownloaded.getAndSet(0L)
             lastReportedSpeedBps = (downloaded * 1000L) / elapsedMs.coerceAtLeast(1L)
@@ -631,6 +637,7 @@ class IdmMultiStreamDataSource(
         val completedAhead = chunkMap.values.sumOf { slot ->
             if (slot.complete) slot.filled.toLong() else 0L
         }
+        val resolvedLimit = effectiveLimit.get()
         flow.value = IdmStreamTelemetry(
             activeConnections = activeWorkerCount.get().coerceAtLeast(if (isIdmActive) 1 else 0),
             maxConnections = parallelConnections,
@@ -638,9 +645,9 @@ class IdmMultiStreamDataSource(
             bufferedAheadBytes = completedAhead,
             hedgedSaves = hedgedSaveCount.get(),
             isIdmActive = isIdmActive,
-            modeLabel = modeLabel,
+            modeLabel = modeLabel ?: "IDM v3 ${resolvedLimit}x",
             adaptiveHedgeMs = computeAdaptiveHedgeDelayMs(),
-            effectiveConnections = effectiveLimit.get(),
+            effectiveConnections = resolvedLimit,
         )
     }
 
