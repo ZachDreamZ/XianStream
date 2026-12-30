@@ -39,7 +39,6 @@ import eu.kanade.tachiyomi.ui.player.engine.AutoVideoTuner
 import eu.kanade.tachiyomi.ui.player.engine.IdmOfflineVideoDownloader
 import eu.kanade.tachiyomi.ui.player.engine.VideoCacheManager
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationPreferences
-import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.setting.track.BaseOAuthLoginActivity
 import eu.kanade.tachiyomi.util.CrashLogUtil
@@ -68,7 +67,6 @@ import tachiyomi.domain.track.interactor.UpsertTrack
 interface AppGraph : ViewModelGraph {
     fun inject(app: App)
     fun inject(mainActivity: MainActivity)
-    fun inject(readerActivity: ReaderActivity)
     fun inject(baseOAuthLoginActivity: BaseOAuthLoginActivity)
     fun inject(libraryUpdateWorker: LibraryUpdateWorker)
     fun inject(backupRestoreWorker: BackupRestoreWorker)
