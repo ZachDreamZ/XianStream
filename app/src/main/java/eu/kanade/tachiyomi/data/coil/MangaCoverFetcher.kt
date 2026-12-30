@@ -21,6 +21,8 @@ import okhttp3.CacheControl
 import okhttp3.Call
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody
+import okio.Buffer
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
 import okio.Source
@@ -135,17 +137,20 @@ class MangaCoverFetcher(
 
             // Fetch from network
             val response = executeNetworkRequest()
-            val responseBody = checkNotNull(response.body) { "Null response source" }
             try {
+                val responseBody = checkNotNull(response.body) { "Null response source" }
+
                 // Read from cover cache after library manga cover updated
-                val responseCoverCache = writeResponseToCoverCache(response, libraryCoverCacheFile)
+                val responseCoverCache = writeResponseToCoverCache(responseBody, libraryCoverCacheFile)
                 if (responseCoverCache != null) {
+                    response.close()
                     return fileLoader(responseCoverCache)
                 }
 
                 // Read from disk cache
                 snapshot = writeToDiskCache(response)
                 if (snapshot != null) {
+                    response.close()
                     return SourceFetchResult(
                         source = snapshot.toImageSource(),
                         mimeType = "image/*",
@@ -160,7 +165,7 @@ class MangaCoverFetcher(
                     dataSource = if (response.cacheResponse != null) DataSource.DISK else DataSource.NETWORK,
                 )
             } catch (e: Exception) {
-                responseBody.close()
+                response.close()
                 throw e
             }
         } catch (e: Exception) {
@@ -220,15 +225,27 @@ class MangaCoverFetcher(
         }
     }
 
-    private fun writeResponseToCoverCache(response: Response, cacheFile: File?): File? {
+    private fun writeResponseToCoverCache(responseBody: ResponseBody, cacheFile: File?): File? {
         if (cacheFile == null || !options.diskCachePolicy.writeEnabled) return null
-        return try {
-            response.peekBody(Long.MAX_VALUE).source().use { input ->
-                writeSourceToCoverCache(input, cacheFile)
+        val input = responseBody.source()
+        var readStarted = false
+        val trackedInput = object : Source {
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                readStarted = true
+                return input.read(sink, byteCount)
             }
+
+            override fun timeout() = input.timeout()
+
+            override fun close() = input.close()
+        }
+        return try {
+            writeSourceToCoverCache(trackedInput, cacheFile)
             cacheFile.takeIf { it.exists() }
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to write response data to cover cache ${cacheFile.name}" }
+            // Once bytes were read the response cannot be replayed, so only fall back if the write never started.
+            if (readStarted) throw e
             null
         }
     }
