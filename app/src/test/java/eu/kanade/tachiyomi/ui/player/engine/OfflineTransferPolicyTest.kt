@@ -63,4 +63,49 @@ class OfflineTransferPolicyTest {
         assertArrayEquals(bytes, readGuardedPrefetch(ByteArrayInputStream(bytes), { true }, bytes.size))
         assertNull(readGuardedPrefetch(ByteArrayInputStream(bytes), { true }, bytes.size - 1))
     }
+
+    @Test
+    fun `throttled guard checks immediately caches within interval and latches false`() {
+        var nowMs = 1_000L
+        var allowed = true
+        var evaluations = 0
+        val guard = throttledGuard(intervalMs = 250L, clockMs = { nowMs }) {
+            evaluations++
+            allowed
+        }
+
+        assertTrue(guard())
+        assertEquals(1, evaluations)
+
+        nowMs = 1_100L
+        repeat(50) { assertTrue(guard()) }
+        assertEquals(1, evaluations)
+
+        nowMs = 1_250L
+        allowed = false
+        assertFalse(guard())
+        assertEquals(2, evaluations)
+
+        // Latched false even if upstream condition recovers
+        nowMs = 2_000L
+        allowed = true
+        assertFalse(guard())
+        assertEquals(2, evaluations)
+
+        // Pre-sized readGuardedPrefetch preserves exact bytes and cuts evaluations on fast reads
+        var fastTimeMs = 0L
+        var guardCalls = 0
+        val payload = ByteArray(1024 * 1024) { (it % 127).toByte() }
+        val result = readGuardedPrefetch(
+            input = ByteArrayInputStream(payload),
+            mayRead = throttledGuard(intervalMs = 250L, clockMs = { fastTimeMs }) {
+                guardCalls++
+                true
+            },
+            maxBytes = payload.size,
+            expectedBytes = payload.size.toLong(),
+        )
+        assertArrayEquals(payload, result)
+        assertEquals(1, guardCalls)
+    }
 }

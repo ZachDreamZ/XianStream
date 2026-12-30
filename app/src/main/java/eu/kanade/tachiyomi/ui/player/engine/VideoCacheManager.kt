@@ -133,7 +133,12 @@ class VideoCacheManager(
                         videoOkHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
                             if (resp.code != 206) return@launch
                             val bytes =
-                                readGuardedPrefetch(resp.body.byteStream(), ::mayPrebuffer, chunkSize.toInt())
+                                readGuardedPrefetch(
+                                    input = resp.body.byteStream(),
+                                    mayRead = throttledGuard(guard = ::mayPrebuffer),
+                                    maxBytes = chunkSize.toInt(),
+                                    expectedBytes = resp.body.contentLength(),
+                                )
                                     ?: return@launch
                             if (bytes.isEmpty() || !mayPrebuffer()) return@launch
                             transferGuard.requireSpace(context.cacheDir, bytes.size.toLong())
