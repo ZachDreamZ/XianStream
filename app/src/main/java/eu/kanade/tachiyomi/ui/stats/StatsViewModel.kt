@@ -9,7 +9,6 @@ import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
-import eu.kanade.core.util.fastCountNot
 import eu.kanade.presentation.more.stats.StatsScreenState
 import eu.kanade.presentation.more.stats.data.StatsData
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -97,20 +96,18 @@ class StatsViewModel(
     }
 
     private fun getGlobalUpdateItemCount(libraryManga: List<LibraryManga>): Int {
-        val includedCategories = preferences.updateCategories.get().map { it.toLong() }
-        val excludedCategories = preferences.updateCategoriesExclude.get().map { it.toLong() }
+        val includedCategories = preferences.updateCategories.get().mapTo(HashSet()) { it.toLong() }
+        val excludedCategories = preferences.updateCategoriesExclude.get().mapTo(HashSet()) { it.toLong() }
         val updateRestrictions = preferences.autoUpdateMangaRestrictions.get()
 
-        return libraryManga.filter {
-            val included = includedCategories.isEmpty() || it.categories.intersect(includedCategories).isNotEmpty()
-            val excluded = it.categories.intersect(excludedCategories).isNotEmpty()
-            included && !excluded
+        return libraryManga.count {
+            val included = includedCategories.isEmpty() || it.categories.any { id -> id in includedCategories }
+            val excluded = excludedCategories.isNotEmpty() && it.categories.any { id -> id in excludedCategories }
+            included && !excluded &&
+                !(MANGA_NON_COMPLETED in updateRestrictions && it.manga.status.toInt() == SManga.COMPLETED) &&
+                !(MANGA_HAS_UNREAD in updateRestrictions && it.unreadCount != 0L) &&
+                !(MANGA_NON_READ in updateRestrictions && it.totalChapters > 0 && !it.hasStarted)
         }
-            .fastCountNot {
-                (MANGA_NON_COMPLETED in updateRestrictions && it.manga.status.toInt() == SManga.COMPLETED) ||
-                    (MANGA_HAS_UNREAD in updateRestrictions && it.unreadCount != 0L) ||
-                    (MANGA_NON_READ in updateRestrictions && it.totalChapters > 0 && !it.hasStarted)
-            }
     }
 
     private suspend fun getMangaTrackMap(libraryManga: List<LibraryManga>): Map<Long, List<Track>> {
