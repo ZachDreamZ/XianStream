@@ -3,7 +3,7 @@
 ## Playback skip markers, documentation, and unused reader cleanup
 
 - Broken intro and ending chapter timestamps are ignored, so playback no longer skips the wrong scene or jumps ahead incorrectly.
-- The README now matches the default extension installer and explains how Huawei devices can switch installers.
+- The README now matches the default extension installer. Release builds can switch to the Private installer, including on Huawei devices.
 - Unused manga reader screens were removed. Episodes still open in the player.
 
 This release retains the existing app package and release signing certificate for in-app updates.

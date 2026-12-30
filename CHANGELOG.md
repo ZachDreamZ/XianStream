@@ -11,6 +11,8 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - `Other` - for technical stuff.
 
 ## [Unreleased]
+### Changed
+- Make the Private extension installer available in release builds. PackageInstaller remains the default.
 ### Fixed
 - Ignore broken intro and ending chapter timestamps so playback does not skip valid scenes or jump to the next episode incorrectly.
 ### Removed

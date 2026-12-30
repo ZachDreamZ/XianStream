@@ -41,12 +41,11 @@ Stream donghua and download episodes for offline viewing on Android. XianStream 
 ## Extensions
 XianStream loads video plugins that declare `xianstream.extension` and `libVersion 2.0`. The default installer is the standard Android **PackageInstaller**. On MIUI, the default is **Legacy**, because PackageInstaller sessions are unreliable there.
 
-Huawei EMUI / HarmonyOS devices can fail to install extensions with PackageInstaller. To switch installers:
+Huawei EMUI / HarmonyOS devices can fail to install extensions with PackageInstaller. To switch to the private installer:
 
 1. Open **More → Settings → Advanced**.
 2. Under **Extensions**, open **Installer**.
-3. Choose **Private** when that option is listed. Private installation stores the extension inside the app and does not use the system package installer.
-4. Official release builds currently hide **Private**. On those builds, choose **Legacy** if PackageInstaller fails. Debug and nightly builds still list **Private**.
+3. Choose **Private**. Private installation stores the extension inside the app and does not use the system package installer.
 
 Add the official repository under **More → Settings → Browse → Extension stores**:
 

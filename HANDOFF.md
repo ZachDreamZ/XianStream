@@ -47,7 +47,7 @@ Google AI Studio cannot compile this Android project.
 | `source-api/.../model/Video.kt` and `VideoSource.kt` | Extension runtime contract. Do not change this without a coordinated extension release. |
 | `source-local/` | Local video files and sidecar subtitles. |
 | `app/.../source/donghua/` | Built-in Jellyfin/Emby, M3U, and LAN discovery sources. |
-| `app/.../extension/util/ExtensionInstaller.kt` | PackageInstaller, Legacy, Private, and Shizuku install paths. Default is PackageInstaller, or Legacy on MIUI. |
+| `app/.../extension/util/ExtensionInstaller.kt` | PackageInstaller, Legacy, Private, and Shizuku install paths. Default is PackageInstaller, or Legacy on MIUI. Private is available in release builds. |
 | `app/.../ui/reader/ReaderActivity.kt` | Compatibility entry point. `newIntent()` and `onCreate()` open `DonghuaPlayerActivity`. |
 | `app/.../presentation/more/settings/screen/SettingsReaderScreen.kt` | Player settings, including one-tap auto-setup. |
 | `app/src/main/java/mihon/app/di/AppGraph.kt` | Metro DI graph. |
