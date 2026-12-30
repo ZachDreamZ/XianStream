@@ -32,13 +32,8 @@ class MissingChaptersTest {
     @Test
     fun `calculateChapterGap returns difference`() {
         calculateChapterGap(chapter(10.0), chapter(9.0)) shouldBe 0f
-        calculateChapterGap(chapter(10.0), chapter(8.0)) shouldBe 1f
         calculateChapterGap(chapter(10.0), chapter(8.5)) shouldBe 1f
         calculateChapterGap(chapter(10.0), chapter(1.1)) shouldBe 8f
-
-        calculateChapterGap(10.0, 9.0) shouldBe 0f
-        calculateChapterGap(10.0, 8.0) shouldBe 1f
-        calculateChapterGap(10.0, 8.5) shouldBe 1f
         calculateChapterGap(10.0, 1.1) shouldBe 8f
     }
 

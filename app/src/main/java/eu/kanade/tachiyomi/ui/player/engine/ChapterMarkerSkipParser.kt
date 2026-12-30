@@ -48,14 +48,15 @@ object ChapterMarkerSkipParser {
         var edStartMs: Long? = null
 
         for (marker in markers) {
+            if (marker.startMs < 0L || marker.endMs <= marker.startMs) continue
             val durMs = marker.endMs - marker.startMs
             if (durMs < 15_000L || durMs > 240_000L) continue
             val normalized = marker.title.trim().lowercase()
             if (opWindow == null && isMarkerMatch(normalized, OP_KEYWORDS)) {
                 val skipSec = (durMs / 1_000L).toInt().coerceIn(15, 180)
-                opWindow = LearnedOpWindow(startMs = marker.startMs.coerceAtLeast(0L), skipSeconds = skipSec)
+                opWindow = LearnedOpWindow(startMs = marker.startMs, skipSeconds = skipSec)
             } else if (edStartMs == null && isMarkerMatch(normalized, ED_KEYWORDS)) {
-                edStartMs = marker.startMs.coerceAtLeast(0L)
+                edStartMs = marker.startMs
             }
         }
         return DetectedChapterMarkers(opWindow = opWindow, edStartMs = edStartMs)

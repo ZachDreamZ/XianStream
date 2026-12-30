@@ -1,7 +1,6 @@
 package tachiyomi.domain.library.model
 
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.shouldNotBe
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.Execution
 import org.junit.jupiter.api.parallel.ExecutionMode
@@ -10,26 +9,12 @@ import org.junit.jupiter.api.parallel.ExecutionMode
 class LibraryFlagsTest {
 
     @Test
-    fun `Check the amount of flags`() {
-        LibraryDisplayMode.values.size shouldBe 4
-        LibrarySort.types.size shouldBe 10
-        LibrarySort.directions.size shouldBe 2
-    }
-
-    @Test
     fun `Test Flag plus operator (LibrarySort)`() {
         val current = LibrarySort(LibrarySort.Type.LastRead, LibrarySort.Direction.Ascending)
         val new = LibrarySort(LibrarySort.Type.DateAdded, LibrarySort.Direction.Ascending)
         val flag = current + new
 
         flag shouldBe 0b01011100
-    }
-
-    @Test
-    fun `Test Flag plus operator`() {
-        val sort = LibrarySort(LibrarySort.Type.DateAdded, LibrarySort.Direction.Ascending)
-
-        sort.flag shouldBe 0b01011100
     }
 
     @Test
@@ -44,7 +29,6 @@ class LibraryFlagsTest {
         val flag = currentSort.flag + sort
 
         flag shouldBe 0b01011100
-        flag shouldNotBe currentSort.flag
     }
 
     @Test

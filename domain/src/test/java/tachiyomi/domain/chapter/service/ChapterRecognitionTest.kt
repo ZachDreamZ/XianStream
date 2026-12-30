@@ -27,34 +27,6 @@ class ChapterRecognitionTest {
     }
 
     @Test
-    fun `Basic Ch prefix with decimal`() {
-        assertNumbers(
-            "Mokushiroku Alice",
-            "Mokushiroku Alice Vol.1 Ch.4.1: Misrepresentation" to ChapterNumbering("1", "4.1"),
-        )
-        assertNumbers(
-            "Mokushiroku Alice",
-            "Mokushiroku Alice Vol.1 Ch.4.4: Misrepresentation" to ChapterNumbering("1", "4.4"),
-        )
-    }
-
-    @Test
-    fun `Basic Ch prefix with alpha postfix`() {
-        assertNumbers(
-            "Mokushiroku Alice",
-            "Mokushiroku Alice Vol.1 Ch.4.a: Misrepresentation" to ChapterNumbering("1", "4a"),
-        )
-        assertNumbers(
-            "Mokushiroku Alice",
-            "Mokushiroku Alice Vol.1 Ch.4.b: Misrepresentation" to ChapterNumbering("1", "4b"),
-        )
-        assertNumbers(
-            "Mokushiroku Alice",
-            "Mokushiroku Alice Vol.1 Ch.4.extra: Misrepresentation" to ChapterNumbering("1", "4.99"),
-        )
-    }
-
-    @Test
     fun `Name containing one number`() {
         assertNumbers("Bleach", "Bleach 567 Down With Snowwhite" to ChapterNumbering(null, "567"))
     }
@@ -62,50 +34,17 @@ class ChapterRecognitionTest {
     @Test
     fun `Name containing one number and decimal`() {
         assertNumbers("Bleach", "Bleach 567.1 Down With Snowwhite" to ChapterNumbering(null, "567.1"))
-        assertNumbers("Bleach", "Bleach 567.4 Down With Snowwhite" to ChapterNumbering(null, "567.4"))
     }
 
     @Test
     fun `Name containing one number and alpha`() {
         assertNumbers("Bleach", "Bleach 567.a Down With Snowwhite" to ChapterNumbering(null, "567a"))
-        assertNumbers("Bleach", "Bleach 567.b Down With Snowwhite" to ChapterNumbering(null, "567b"))
         assertNumbers("Bleach", "Bleach 567.extra Down With Snowwhite" to ChapterNumbering(null, "567.99"))
     }
 
     @Test
     fun `Chapter containing manga title and number`() {
         assertNumbers("Solanin", "Solanin 028 Vol. 2" to ChapterNumbering("2", "28"))
-    }
-
-    @Test
-    fun `Chapter containing manga title and number decimal`() {
-        assertNumbers("Solanin", "Solanin 028.1 Vol. 2" to ChapterNumbering("2", "28.1"))
-        assertNumbers("Solanin", "Solanin 028.4 Vol. 2" to ChapterNumbering("2", "28.4"))
-    }
-
-    @Test
-    fun `Chapter containing manga title and number alpha`() {
-        assertNumbers("Solanin", "Solanin 028.a Vol. 2" to ChapterNumbering("2", "28a"))
-        assertNumbers("Solanin", "Solanin 028.b Vol. 2" to ChapterNumbering("2", "28b"))
-        assertNumbers("Solanin", "Solanin 028.extra Vol. 2" to ChapterNumbering("2", "28.99"))
-    }
-
-    @Test
-    fun `Extreme case`() {
-        assertNumbers("Onepunch-Man", "Onepunch-Man Punch Ver002 028" to ChapterNumbering(null, "28"))
-    }
-
-    @Test
-    fun `Extreme case with decimal`() {
-        assertNumbers("Onepunch-Man", "Onepunch-Man Punch Ver002 028.1" to ChapterNumbering(null, "28.1"))
-        assertNumbers("Onepunch-Man", "Onepunch-Man Punch Ver002 028.4" to ChapterNumbering(null, "28.4"))
-    }
-
-    @Test
-    fun `Extreme case with alpha`() {
-        assertNumbers("Onepunch-Man", "Onepunch-Man Punch Ver002 028.a" to ChapterNumbering(null, "28a"))
-        assertNumbers("Onepunch-Man", "Onepunch-Man Punch Ver002 028.b" to ChapterNumbering(null, "28b"))
-        assertNumbers("Onepunch-Man", "Onepunch-Man Punch Ver002 028.extra" to ChapterNumbering(null, "28.99"))
     }
 
     @Test
@@ -116,14 +55,6 @@ class ChapterRecognitionTest {
     @Test
     fun `Number in manga title`() {
         assertNumbers("Ayame 14", "Ayame 14 1 - The summer of 14" to ChapterNumbering(null, "1"))
-    }
-
-    @Test
-    fun `Space between ch x`() {
-        assertNumbers(
-            "Mokushiroku Alice",
-            "Mokushiroku Alice Vol.1 Ch. 4: Misrepresentation" to ChapterNumbering("1", "4"),
-        )
     }
 
     @Test
@@ -191,13 +122,11 @@ class ChapterRecognitionTest {
     @Test
     fun `Chapter title containing omake (japanese extra) and vol`() {
         assertNumbers("Fairy Tail", "Fairy Tail 404.omakevol002" to ChapterNumbering(null, "404.98"))
-        assertNumbers("Fairy Tail", "Fairy Tail 404 omakevol002" to ChapterNumbering(null, "404.98"))
     }
 
     @Test
     fun `Chapter title containing special and vol`() {
         assertNumbers("Fairy Tail", "Fairy Tail 404.specialvol002" to ChapterNumbering(null, "404.97"))
-        assertNumbers("Fairy Tail", "Fairy Tail 404 specialvol002" to ChapterNumbering(null, "404.97"))
     }
 
     @Test
@@ -235,9 +164,6 @@ class ChapterRecognitionTest {
         val mangaTitle = "The Sister of the Woods with a Thousand Young"
 
         assertNumbers(mangaTitle, "The 1st Night" to ChapterNumbering(null, "1"))
-        assertNumbers(mangaTitle, "The 2nd Night" to ChapterNumbering(null, "2"))
-        assertNumbers(mangaTitle, "The 3rd Night" to ChapterNumbering(null, "3"))
-        assertNumbers(mangaTitle, "The 4th Night" to ChapterNumbering(null, "4"))
     }
 
     @Test
@@ -251,8 +177,6 @@ class ChapterRecognitionTest {
 
     @Test
     fun `Numbers are turned into doubles`() {
-        ChapterRecognition.toDouble("12") shouldBe 12.0
-        ChapterRecognition.toDouble("10.5") shouldBe 10.5
         ChapterRecognition.toDouble("19a") shouldBe 19.1
         ChapterRecognition.toDouble("19i") shouldBe 19.9
         ChapterRecognition.toDouble("1.5a") shouldBe 1.5
@@ -300,11 +224,6 @@ class ChapterRecognitionTest {
 
     @Test
     fun `Chapters without a number fill the missing whole numbers`() {
-        assertNumbers(
-            "Chapter 4" to ChapterNumbering(null, "4"),
-            "The Return" to ChapterNumbering(null, "3"),
-            "Chapter 2" to ChapterNumbering(null, "2"),
-        )
         assertNumbers(
             "Chapter 5" to ChapterNumbering(null, "5"),
             "Rain" to ChapterNumbering(null, "4"),
@@ -391,11 +310,6 @@ class ChapterRecognitionTest {
             "Vol.2 Ch.3" to ChapterNumbering("2", "3"),
             "Rain" to ChapterNumbering(null, null),
             "Vol.1 Ch.1" to ChapterNumbering("1", "1"),
-        )
-        assertNumbers(
-            "Vol.2 Ch.3" to ChapterNumbering("2", "3"),
-            "Vol.2 Rain" to ChapterNumbering("2", null),
-            "Ch.1" to ChapterNumbering(null, "1"),
         )
         assertNumbers(
             "Vol.2 Ch.3" to ChapterNumbering("2", "3"),

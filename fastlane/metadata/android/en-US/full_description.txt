@@ -1,9 +1,8 @@
 Features:
-* Read your way with customizable viewing modes, including traditional right-to-left, left-to-right, and long strip for webtoons.
-* Organize your collection into custom categories, see unread badges, and get automatic updates when new chapters drop.
-* Sync your reading progress automatically with popular services like MangaBaka, MyAnimeList, AniList, Kitsu, and more.
-* Download chapters for offline reading and easily back up your entire library and settings for safe keeping or device migration.
-* Enjoy a beautiful Material You interface with full theme customization, including a strict True Dark mode.
-* And much more...
+* Stream donghua from installed source extensions, local files, Jellyfin/Emby, and M3U playlists.
+* Play episodes in a Media3 player with gestures, subtitles, intro skip, picture-in-picture, and quality controls.
+* Download episodes for offline viewing, including sidecar subtitles.
+* Organize a library with categories, history, and updates, and sync watch progress with trackers such as AniList, MyAnimeList, Kitsu, and Bangumi.
+* Back up and restore the library and settings.
 
 The developer of this application does not have any affiliation with the content providers available, and this application hosts zero content.

@@ -11,8 +11,15 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - `Other` - for technical stuff.
 
 ## [Unreleased]
+### Changed
+- Make the Private extension installer available in release builds. PackageInstaller remains the default.
+### Fixed
+- Ignore broken intro and ending chapter timestamps so playback does not skip valid scenes or jump to the next episode incorrectly.
+### Removed
+- Remove unused manga reader screens. Episodes open in the player.
 ### Improved
-- Wait until playback is ready before prefetching later HLS segments, so the first moments of a stream are not slowed down by extra downloads.
+- Wait until playback is ready before prefetching later HLS segments, and start prefetching from the current playback position on resume or seek, so the first moments of a stream are not slowed down by extra downloads.
+- Start playing online videos sooner by handing the player the first downloaded bytes immediately instead of waiting for a full download block.
 - Respect Wi-Fi-only settings for offline video downloads and preparing the next episode to play; pause on low storage and keep progress when a download can safely resume.
 - Improve player control labels and touch targets for screen readers and small screens.
 - Include recent playback errors and recovery steps when you copy a diagnostic report, without including stream links or credentials.

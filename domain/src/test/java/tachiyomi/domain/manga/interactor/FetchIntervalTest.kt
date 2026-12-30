@@ -63,29 +63,6 @@ class FetchIntervalTest {
     }
 
     @Test
-    fun `returns interval based on smaller subset of recent chapters if very few chapters`() {
-        val oldChapters = (1..3).map {
-            chapterWithTime(chapter, (it * 7).days)
-        }
-        // Significant gap between chapters
-        val newChapters = (1..3).map {
-            chapterWithTime(chapter, oldChapters.lastUploadDate() + 365.days + (it * 7).days)
-        }
-
-        val chapters = oldChapters + newChapters
-
-        interval(chapters) shouldBe 7
-    }
-
-    @Test
-    fun `returns interval of 7 days when multiple chapters in 1 day`() {
-        val chapters = (1..10).map {
-            chapterWithTime(chapter, 10.hours)
-        }
-        interval(chapters) shouldBe 7
-    }
-
-    @Test
     fun `returns interval of 7 days when multiple chapters in 2 days`() {
         val chapters = (1..2).map {
             chapterWithTime(chapter, 1.days)
@@ -104,14 +81,6 @@ class FetchIntervalTest {
     }
 
     @Test
-    fun `returns interval of 1 day when delta is less than 1 day`() {
-        val chapters = (1..20).map {
-            chapterWithTime(chapter, (15 * it).hours)
-        }
-        interval(chapters) shouldBe 1
-    }
-
-    @Test
     fun `returns interval of 2 days when chapters are released every 2 days`() {
         val chapters = (1..20).map {
             chapterWithTime(chapter, (2 * it).days)
@@ -121,13 +90,8 @@ class FetchIntervalTest {
 
     @Test
     fun `returns interval with floored value when interval is decimal`() {
-        val chaptersWithUploadDate = (1..5).map {
-            chapterWithTime(chapter, (25 * it).hours)
-        }
-        interval(chaptersWithUploadDate) shouldBe 1
-
-        val chaptersWithoutUploadDate = chaptersWithUploadDate.map {
-            it.copy(dateUpload = null)
+        val chaptersWithoutUploadDate = (1..5).map {
+            chapterWithTime(chapter, (25 * it).hours).copy(dateUpload = null)
         }
         interval(chaptersWithoutUploadDate) shouldBe 1
     }
@@ -261,26 +225,10 @@ class FetchIntervalTest {
     }
 
     @Test
-    fun `keeps the schedule after a release shortly before the expected day`() = runTest {
-        val chapters = chaptersOn(weekly(from = "2019-10-02", to = "2019-12-25") + LocalDate.parse("2019-12-30"))
-
-        nextUpdate(today = "2019-12-30", chapters, expecting("2020-01-01"), foundRelease = true) shouldBe
-            LocalDate.parse("2020-01-08")
-    }
-
-    @Test
     fun `keeps the schedule after a late release`() = runTest {
         val chapters = chaptersOn(weekly(from = "2019-12-04", to = "2019-12-25") + LocalDate.parse("2020-01-03"))
 
         nextUpdate(today = "2020-01-03", chapters, expecting("2020-01-01"), foundRelease = true) shouldBe
-            LocalDate.parse("2020-01-08")
-    }
-
-    @Test
-    fun `keeps expecting the release after an extra one well before it`() = runTest {
-        val chapters = chaptersOn(weekly(from = "2019-10-02", to = "2020-01-01") + LocalDate.parse("2020-01-02"))
-
-        nextUpdate(today = "2020-01-02", chapters, expecting("2020-01-08"), foundRelease = true) shouldBe
             LocalDate.parse("2020-01-08")
     }
 

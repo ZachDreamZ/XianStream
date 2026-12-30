@@ -129,8 +129,6 @@ class UpdateMangaFromRemoteTest {
         coEvery { source.getMangaUpdate(any(), any(), any(), any()) } answers {
             SMangaUpdate(firstArg<SManga>(), sourceChapters)
         }
-        val updateSlot = slot<MangaRemoteUpdate>()
-        coEvery { mangaRepository.updateRemote(capture(updateSlot)) } returns true
 
         val result = interactor(
             source = source,

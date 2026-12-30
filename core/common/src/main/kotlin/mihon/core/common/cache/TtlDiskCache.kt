@@ -58,10 +58,12 @@ class TtlDiskCache(
     private val saveRequests = Channel<Unit>(Channel.CONFLATED)
 
     init {
-        scope.launch(dispatcher) {
-            for (request in saveRequests) {
-                delay(saveDelay)
-                mutex.withLock { save() }
+        if (saveDelay > Duration.ZERO) {
+            scope.launch(dispatcher) {
+                for (request in saveRequests) {
+                    delay(saveDelay)
+                    mutex.withLock { save() }
+                }
             }
         }
     }
