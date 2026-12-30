@@ -43,6 +43,8 @@ class HlsSegmentPrefetcher(
     private val cache: SimpleCache,
     private val parallelConnections: Int = 8,
     private val telemetryFlow: MutableStateFlow<IdmStreamTelemetry>? = null,
+    private val mayPrefetch: (() -> Boolean)? = null,
+    private val mayCacheBytes: ((Long) -> Boolean)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val prefetchedUrls = ConcurrentHashMap.newKeySet<String>()
@@ -91,7 +93,7 @@ class HlsSegmentPrefetcher(
     }
 
     private fun resolveMediaSegments(playlistUrl: String, headers: Headers?, depth: Int = 0): List<String> {
-        if (depth >= MAX_PLAYLIST_DEPTH) return emptyList()
+        if (mayPrefetch?.invoke() == false || depth >= MAX_PLAYLIST_DEPTH) return emptyList()
         val content = fetchText(playlistUrl, headers) ?: return emptyList()
         val lines = content.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
 
@@ -134,14 +136,26 @@ class HlsSegmentPrefetcher(
                 if (cache.isCached(segUrl, 0L, 1L)) return@async
 
                 semaphore.withPermit {
+                    if (mayPrefetch?.invoke() == false) {
+                        prefetchedUrls.remove(segUrl)
+                        return@withPermit
+                    }
                     activeDownloads.incrementAndGet()
                     try {
                         val reqBuilder = Request.Builder().url(segUrl)
                         headers?.forEach { (k, v) -> reqBuilder.header(k, v) }
                         okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
                             if (!resp.isSuccessful) return@use
-                            val bytes = resp.body.bytes()
-                            if (bytes.isNotEmpty()) {
+                            val predicate = mayPrefetch
+                            val bytes = if (predicate == null) {
+                                resp.body.bytes()
+                            } else {
+                                readGuardedPrefetch(resp.body.byteStream(), predicate, 32 * 1024 * 1024)
+                                    ?: return@use
+                            }
+                            if (bytes.isNotEmpty() && mayPrefetch?.invoke() != false &&
+                                mayCacheBytes?.invoke(bytes.size.toLong()) != false
+                            ) {
                                 writeToSimpleCache(segUrl, bytes)
                                 bytesDownloadedWindow.addAndGet(bytes.size.toLong())
                                 updateTelemetry()
@@ -187,7 +201,13 @@ class HlsSegmentPrefetcher(
             val reqBuilder = Request.Builder().url(url)
             headers?.forEach { (k, v) -> reqBuilder.header(k, v) }
             okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                if (resp.isSuccessful) resp.body.string() else null
+                if (!resp.isSuccessful) return@use null
+                val predicate = mayPrefetch
+                if (predicate == null) {
+                    resp.body.string()
+                } else {
+                    readGuardedPrefetch(resp.body.byteStream(), predicate, 2 * 1024 * 1024)?.decodeToString()
+                }
             }
         }.getOrNull()
     }

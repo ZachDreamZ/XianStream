@@ -82,22 +82,19 @@ private fun MangaFragment.toTrackSearch(trackId: Long): TrackSearch {
     return TrackSearch.create(trackId).apply {
         remote_id = alManga.id.toLong()
         title = alManga.title?.userPreferred ?: "(no title)"
-        total_chapters = alManga.chapters?.toLong() ?: 0
+        total_chapters = (alManga.episodes ?: alManga.chapters)?.toLong() ?: 0
         cover_url = alManga.coverImage?.large ?: ""
         summary = alManga.description?.htmlDecode() ?: ""
         score = alManga.averageScore?.toDouble() ?: -1.0
-        tracking_url = "https://anilist.co/manga/$remote_id"
+        tracking_url = "https://anilist.co/anime/$remote_id"
         publishing_status = alManga.status?.rawValue ?: ""
-        publishing_type = if (alManga.format == null) {
-            "Manga"
-        } else if (alManga.format.rawValue != "MANGA") {
-            alManga.format.rawValue.replace("_", "-")
-        } else {
-            when (alManga.countryOfOrigin) {
-                "KR" -> "Manhwa"
-                "CN", "TW" -> "Manhua"
-                else -> "Manga"
+        publishing_type = when {
+            alManga.countryOfOrigin in listOf("CN", "TW") -> {
+                val fmt = alManga.format?.rawValue?.replace("_", " ")
+                if (fmt.isNullOrBlank()) "Donghua" else "Donghua ($fmt)"
             }
+            alManga.format == null -> "Anime"
+            else -> alManga.format.rawValue.replace("_", "-")
         }
         start_date = alManga.startDate?.let {
             buildString {

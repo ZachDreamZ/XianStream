@@ -5,7 +5,7 @@ query AniListGetLibManga(
   Page {
     mediaList(
       userId: $user_id,
-      type: MANGA,
+      type: ANIME,
       mediaId: $manga_id,
     ) {
       id

@@ -64,7 +64,7 @@ class SelfHostedDonghuaSource(
         val url = "$baseUrl/Users/$userId/Items?IncludeItemTypes=Series&Recursive=true" +
             "&SortBy=CommunityRating,SortName&SortOrder=Descending" +
             "&StartIndex=$startIndex&Limit=$PAGE_SIZE&Fields=Overview,Genres"
-        return buildAuthedRequest(url)
+        return buildAuthedRequest(url, tag = startIndex)
     }
 
     override fun latestUpdatesRequest(page: Int): Request {
@@ -72,7 +72,7 @@ class SelfHostedDonghuaSource(
         val url = "$baseUrl/Users/$userId/Items?IncludeItemTypes=Series&Recursive=true" +
             "&SortBy=DateCreated,SortName&SortOrder=Descending" +
             "&StartIndex=$startIndex&Limit=$PAGE_SIZE&Fields=Overview,Genres"
-        return buildAuthedRequest(url)
+        return buildAuthedRequest(url, tag = startIndex)
     }
 
     override fun searchMangaRequest(page: Int, query: String, filters: FilterList): Request {
@@ -80,7 +80,7 @@ class SelfHostedDonghuaSource(
         val encoded = URLEncoder.encode(query, "UTF-8")
         val url = "$baseUrl/Users/$userId/Items?IncludeItemTypes=Series&Recursive=true" +
             "&SearchTerm=$encoded&StartIndex=$startIndex&Limit=$PAGE_SIZE&Fields=Overview,Genres"
-        return buildAuthedRequest(url)
+        return buildAuthedRequest(url, tag = startIndex)
     }
 
     override fun popularMangaParse(response: Response): MangasPage = parseSeriesPage(response)
@@ -163,21 +163,25 @@ class SelfHostedDonghuaSource(
         }.let(screen::addPreference)
     }
 
-    private fun buildAuthedRequest(url: String): Request {
+    private fun buildAuthedRequest(url: String, tag: Any? = null): Request {
         val builder = Request.Builder().url(url).headers(headers)
         if (apiKey.isNotBlank()) {
             builder.header("X-Emby-Token", apiKey)
+        }
+        if (tag != null) {
+            builder.tag(tag)
         }
         return builder.build()
     }
 
     private fun parseSeriesPage(response: Response): MangasPage {
         if (!response.isSuccessful) return MangasPage(emptyList(), false)
+        val startIndex = (response.request.tag() as? Int) ?: 0
         val root = json.parseToJsonElement(response.body.string()).jsonObject
         val items = root["Items"]?.jsonArray ?: return MangasPage(emptyList(), false)
         val total = root["TotalRecordCount"]?.jsonPrimitive?.content?.toIntOrNull() ?: items.size
         val list = items.map { parseSeriesItem(it.jsonObject) }
-        return MangasPage(list, hasNextPage = list.size >= PAGE_SIZE && list.size < total)
+        return MangasPage(list, hasNextPage = list.isNotEmpty() && (startIndex + list.size) < total)
     }
 
     private fun parseSeriesItem(obj: JsonObject): SManga {

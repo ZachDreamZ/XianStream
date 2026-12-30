@@ -74,15 +74,27 @@ class CustomM3uDonghuaSource(
         return MangasPage(filtered, hasNextPage = false)
     }
 
-    override fun mangaDetailsRequest(manga: SManga): Request = buildPlaylistRequest()
+    override fun mangaDetailsRequest(manga: SManga): Request {
+        return Request.Builder()
+            .url(baseUrl.ifBlank { "https://localhost/empty.m3u" })
+            .headers(headers)
+            .tag(manga.url)
+            .build()
+    }
 
     override fun mangaDetailsParse(response: Response): SManga {
+        val seriesKey = (response.request.tag() as? String).orEmpty()
         val entries = parseAndCache(response)
-        val first = entries.firstOrNull()
+        val matching = if (seriesKey.isNotBlank()) {
+            entries.filter { it.group == seriesKey }
+        } else {
+            entries
+        }
+        val first = matching.firstOrNull() ?: entries.firstOrNull()
         return SManga.create().apply {
-            title = first?.group ?: "Donghua Feed"
-            thumbnail_url = first?.logo
-            description = "Custom M3U/M3U8 Donghua feed (${entries.size} episodes loaded)."
+            title = first?.group ?: seriesKey.ifBlank { "Donghua Feed" }
+            thumbnail_url = matching.firstOrNull { !it.logo.isNullOrBlank() }?.logo ?: first?.logo
+            description = "Custom M3U/M3U8 Donghua feed (${matching.size} episodes loaded)."
         }
     }
 
