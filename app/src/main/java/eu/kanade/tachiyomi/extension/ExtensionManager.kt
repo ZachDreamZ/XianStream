@@ -377,21 +377,34 @@ class ExtensionManager(
     private fun refreshStatuses() {
         val available = availableExtensionListFlow.value
         if (available.isNotEmpty()) {
+            val availableByPkg = available.groupBy { it.pkgName }
+            val currentStores = stores
             loadedExtensionMapFlow.update { current ->
                 current.mapValues { (_, extension) ->
-                    val listing = extension.findListing(available)
+                    val pkgListings = availableByPkg[extension.pkgName].orEmpty()
+                    val listing = extension.findListing(pkgListings)
                     extension.copy(
-                        hasUpdate = extension.findUpdate(available) != null,
+                        hasUpdate = extension.hasUpdateFrom(listing),
                         isObsolete = listing == null,
-                        store = if (stores.isEmpty()) extension.store else extension.pickStore(),
+                        store = if (currentStores.isEmpty()) {
+                            extension.store
+                        } else {
+                            pickExtensionStore(extension, pkgListings, currentStores)
+                        },
                     )
                 }
             }
             notLoadedExtensionMapFlow.update { current ->
                 current.mapValues { (_, extension) ->
+                    val pkgListings = availableByPkg[extension.pkgName].orEmpty()
+                    val listing = extension.findListing(pkgListings)
                     extension.copy(
-                        hasUpdate = extension.findUpdate(available) != null,
-                        store = if (stores.isEmpty()) extension.store else extension.pickStore(),
+                        hasUpdate = extension.hasUpdateFrom(listing),
+                        store = if (currentStores.isEmpty()) {
+                            extension.store
+                        } else {
+                            pickExtensionStore(extension, pkgListings, currentStores)
+                        },
                     )
                 }
             }
@@ -399,25 +412,22 @@ class ExtensionManager(
         updatePendingUpdatesCount()
     }
 
-    /**
-     * Several stores can share a signing key, so one that lists the extension names where it comes from better
-     * than whichever of them was added first.
-     */
-    private fun Extension.Installed.pickStore(): ExtensionStore? {
-        val signingStores = stores.filter { it.signingKey in signatures }
-        val listedBy = availableExtensionListFlow.value
-            .filter { it.pkgName == pkgName }
-            .mapTo(HashSet()) { it.store.indexUrl }
-        return signingStores.firstOrNull { it.indexUrl in listedBy } ?: signingStores.firstOrNull()
-    }
-
     private fun assignStores(stores: List<ExtensionStore>) {
         this.stores = stores
+        val availableByPkg = availableExtensionListFlow.value.groupBy { it.pkgName }
         loadedExtensionMapFlow.update { extensions ->
-            extensions.mapValues { (_, extension) -> extension.copy(store = extension.pickStore()) }
+            extensions.mapValues { (_, extension) ->
+                extension.copy(
+                    store = pickExtensionStore(extension, availableByPkg[extension.pkgName].orEmpty(), stores),
+                )
+            }
         }
         notLoadedExtensionMapFlow.update { extensions ->
-            extensions.mapValues { (_, extension) -> extension.copy(store = extension.pickStore()) }
+            extensions.mapValues { (_, extension) ->
+                extension.copy(
+                    store = pickExtensionStore(extension, availableByPkg[extension.pkgName].orEmpty(), stores),
+                )
+            }
         }
     }
 
@@ -438,4 +448,25 @@ class ExtensionManager(
     private fun <T : Extension> StateFlow<Map<String, T>>.mapExtensionsWhenInitialized(): Flow<List<T>> {
         return onStart { initialized.await() }.map { it.values.toList() }
     }
+}
+
+/**
+ * Several stores can share a signing key, so one that lists the extension names where it comes from better
+ * than whichever of them was added first.
+ */
+internal fun pickExtensionStore(
+    extension: Extension.Installed,
+    pkgListings: List<Extension.Available>,
+    currentStores: List<ExtensionStore>,
+): ExtensionStore? {
+    val signingStores = currentStores.filter { it.signingKey in extension.signatures }
+    val listedBy = pkgListings.mapTo(HashSet()) { it.store.indexUrl }
+    return signingStores.firstOrNull { it.indexUrl in listedBy } ?: signingStores.firstOrNull()
+}
+
+internal fun Extension.Installed.hasUpdateFrom(listing: Extension.Available?): Boolean {
+    if (listing == null) return false
+    val installedLibVersion = libVersion
+    return listing.versionCode > versionCode ||
+        (installedLibVersion != null && listing.libVersion > installedLibVersion)
 }

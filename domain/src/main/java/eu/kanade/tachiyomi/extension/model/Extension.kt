@@ -34,6 +34,7 @@ sealed interface Extension {
          */
         fun findListing(available: Collection<Available>): Available? {
             return available
+                .asSequence()
                 .filter { it.pkgName == pkgName && it.store.signingKey in signatures }
                 .maxWithOrNull(compareBy<Available> { it.versionCode }.thenBy { it.libVersion })
         }
