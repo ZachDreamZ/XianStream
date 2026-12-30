@@ -474,6 +474,10 @@ class Downloader(
 
             download.status = Download.State.DOWNLOADING
 
+            // Snapshot existing page files once instead of calling listFiles() per page (O(N^2) on SAF)
+            val existingPageFiles = indexDownloadedPageFiles(tmpDir.listFiles().orEmpty())
+            val digitCount = pageList.size.toString().length.coerceAtLeast(3)
+
             // Start downloading images, consider we can have downloaded images already
             coroutineScope {
                 pageList.forEach { page ->
@@ -490,7 +494,8 @@ class Downloader(
                             }
                         }
 
-                        getOrDownloadImage(page, download, tmpDir)
+                        val filename = "%0${digitCount}d".format(Locale.ENGLISH, page.number)
+                        getOrDownloadImage(page, download, tmpDir, filename, existingPageFiles[filename])
                         notifier.onProgressChange(download)
                     }.invokeOnCompletion { slots.release() }
                 }
@@ -588,18 +593,16 @@ class Downloader(
      * @param download the download of the page.
      * @param tmpDir the temporary directory of the download.
      */
-    private suspend fun getOrDownloadImage(page: Page, download: Download, tmpDir: UniFile) {
+    private suspend fun getOrDownloadImage(
+        page: Page,
+        download: Download,
+        tmpDir: UniFile,
+        filename: String,
+        imageFile: UniFile?,
+    ) {
         // If the image URL is empty, do nothing
         if (page.imageUrl == null) {
             return
-        }
-
-        val digitCount = (download.pages?.size ?: 0).toString().length.coerceAtLeast(3)
-        val filename = "%0${digitCount}d".format(Locale.ENGLISH, page.number)
-
-        // Try to find the image file
-        val imageFile = tmpDir.listFiles()?.firstOrNull {
-            isDownloadedPageImage(it.name ?: return@firstOrNull false, filename)
         }
 
         try {
@@ -737,18 +740,6 @@ class Downloader(
         }
         return downloadedImagesCount == downloadPageCount
     }
-
-    /**
-     * Checks if the file name matches a downloaded page image.
-     *
-     * @param fileName Name of the file to check
-     * @param pagePrefix Expected page prefix (e.g., "001")
-     */
-    private fun isDownloadedPageImage(fileName: String, pagePrefix: String): Boolean =
-        !fileName.endsWith(".tmp") && (
-            fileName.startsWith("$pagePrefix.") ||
-                fileName.startsWith("${pagePrefix}__001.")
-            )
 
     /**
      * Archive the chapter pages as a CBZ.
@@ -921,3 +912,15 @@ class Downloader(
 
 // Arbitrary minimum required space to start a download: 200 MB
 private const val MIN_DISK_SPACE = 200L * 1024 * 1024
+
+internal fun indexDownloadedPageFiles(files: Array<UniFile>): Map<String, UniFile> {
+    if (files.isEmpty()) return emptyMap()
+    val indexed = HashMap<String, UniFile>(files.size)
+    for (file in files) {
+        val name = file.name ?: continue
+        if (!name.endsWith(".tmp")) {
+            indexed.putIfAbsent(name.substringBefore('.').removeSuffix("__001"), file)
+        }
+    }
+    return indexed
+}
