@@ -51,8 +51,10 @@ abstract class SearchViewModel(
     private var searchJob: Job? = null
 
     private val enabledLanguages = sourcePreferences.enabledLanguages.get()
-    private val disabledSources = sourcePreferences.disabledSources.get()
-    protected val pinnedSources = sourcePreferences.pinnedSources.get()
+    private val disabledSourceIds = sourcePreferences.disabledSources.get()
+        .mapNotNullTo(HashSet()) { it.toLongOrNull() }
+    protected val pinnedSourceIds = sourcePreferences.pinnedSources.get()
+        .mapNotNullTo(HashSet()) { it.toLongOrNull() }
 
     private var lastQuery: String? = null
     private var lastSourceFilter: SourceFilter? = null
@@ -60,10 +62,11 @@ abstract class SearchViewModel(
     protected var extensionFilter: String? = null
 
     open val sortComparator = { map: Map<Source, SearchItemResult> ->
+        val sortKeys = map.keys.associateWith { "${it.name.lowercase()} (${it.lang})" }
         compareBy<Source>(
             { (map[it] as? SearchItemResult.Success)?.isEmpty ?: true },
-            { "${it.id}" !in pinnedSources },
-            { "${it.name.lowercase()} (${it.lang})" },
+            { it.id !in pinnedSourceIds },
+            { sortKeys[it].orEmpty() },
         )
     }
 
@@ -87,14 +90,15 @@ abstract class SearchViewModel(
     }
 
     open suspend fun getEnabledSources(): List<Source> {
-        return sourceManager.getAll()
-            .filter { (it.lang in enabledLanguages || it.isLocal()) && "${it.id}" !in disabledSources }
-            .sortedWith(
-                compareBy(
-                    { "${it.id}" !in pinnedSources },
-                    { "${it.name.lowercase()} (${it.lang})" },
-                ),
-            )
+        val enabled = sourceManager.getAll()
+            .filter { (it.lang in enabledLanguages || it.isLocal()) && it.id !in disabledSourceIds }
+        val sortKeys = enabled.associateWith { "${it.name.lowercase()} (${it.lang})" }
+        return enabled.sortedWith(
+            compareBy(
+                { it.id !in pinnedSourceIds },
+                { sortKeys[it].orEmpty() },
+            ),
+        )
     }
 
     private suspend fun getSelectedSources(): List<Source> {
@@ -105,10 +109,11 @@ abstract class SearchViewModel(
             return enabledSources
         }
 
+        val enabledSet = enabledSources.toHashSet()
         return extensionManager.getLoadedExtensions()
             .filter { it.pkgName == filter }
             .flatMap { it.sources }
-            .filter { it in enabledSources }
+            .filter { it in enabledSet }
     }
 
     fun updateSearchQuery(query: String?) {

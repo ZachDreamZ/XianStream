@@ -43,11 +43,14 @@ class MigrateSearchViewModel(
     }
 
     private val migrationSources by lazy { sourcePreferences.migrationSources.get() }
+    private val migrationSourceOrder by lazy {
+        migrationSources.withIndex().associate { (index, id) -> id to index }
+    }
 
     override val sortComparator = { map: Map<Source, SearchItemResult> ->
         compareBy<Source>(
             { (map[it] as? SearchItemResult.Success)?.isEmpty ?: true },
-            { migrationSources.indexOf(it.id) },
+            { migrationSourceOrder[it.id] ?: -1 },
         )
     }
 
