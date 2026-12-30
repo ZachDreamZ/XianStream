@@ -199,8 +199,13 @@ class DownloadManager(
         val mangaDownloaded = cache.getDownloadedChapterIds(chapters, manga.title, manga.source)
         val offlineIds = offlineDownloader.listDownloadedEpisodeIds()
         if (offlineIds.isEmpty()) return mangaDownloaded
-        val chapterIdSet = chapters.mapTo(HashSet()) { it.id }
-        return mangaDownloaded + offlineIds.filter { it in chapterIdSet }
+        var merged: MutableSet<Long>? = null
+        for (chapter in chapters) {
+            if (chapter.id in offlineIds) {
+                (merged ?: mangaDownloaded.toMutableSet().also { merged = it }).add(chapter.id)
+            }
+        }
+        return merged ?: mangaDownloaded
     }
 
     /**
