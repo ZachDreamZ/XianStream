@@ -134,10 +134,15 @@ object SmartSkipController {
         positionMs: Long,
         durationMs: Long,
         hasNextEpisode: Boolean,
+        detectedEdStartMs: Long? = null,
     ): Boolean {
         if (!hasNextEpisode || durationMs < 240_000L) return false
         val remaining = durationMs - positionMs
-        return remaining in 6_000L..ED_WINDOW_BEFORE_END_MS
+        if (remaining < 6_000L) return false
+        if (detectedEdStartMs != null && detectedEdStartMs in 60_000L until durationMs) {
+            return positionMs >= detectedEdStartMs
+        }
+        return remaining <= ED_WINDOW_BEFORE_END_MS
     }
 
     /**

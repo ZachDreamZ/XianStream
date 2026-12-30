@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 
 /**
  * Captures clean, HUD-free decoded video frames from [PlayerView] via [PixelCopy]
@@ -39,7 +40,7 @@ object FrameCaptureHelper {
         val totalSec = (positionMs / 1000L).coerceAtLeast(0L)
         val min = totalSec / 60L
         val sec = totalSec % 60L
-        return "XianStream_${cleanSeries}_${cleanEpisode}_${min}m%02ds.png".format(sec)
+        return String.format(Locale.US, "XianStream_%s_%s_%dm%02ds.png", cleanSeries, cleanEpisode, min, sec)
     }
 
     private fun sanitizeSegment(raw: String?, fallback: String, maxLen: Int): String {

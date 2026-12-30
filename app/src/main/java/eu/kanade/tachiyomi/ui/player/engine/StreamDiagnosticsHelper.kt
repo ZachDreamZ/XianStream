@@ -4,23 +4,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-
-/**
- * Real-time empirical stream & hardware telemetry snapshot ("Stats for Nerds").
- */
-data class StreamDiagnosticsSnapshot(
-    val videoSpec: String,
-    val videoCodec: String,
-    val videoBitrate: String,
-    val audioSpec: String,
-    val audioCodec: String,
-    val droppedFrames: Int,
-    val transportSpec: String,
-    val bufferAheadSec: Long,
-    val hedgedSaves: Int,
-    val fidelityLabel: String,
-    val audioPresetLabel: String,
-)
+import java.util.Locale
 
 object StreamDiagnosticsHelper {
 
@@ -90,14 +74,14 @@ object StreamDiagnosticsHelper {
             raw.contains("ac-3") || raw.contains("eac3") -> "Dolby Digital"
             raw.contains("flac") -> "FLAC"
             raw.isBlank() -> "Unknown"
-            else -> raw.substringAfter('/').uppercase()
+            else -> "Unknown"
         }
     }
 
     fun formatBitrate(bitrateBps: Int): String {
         if (bitrateBps <= 0) return "VBR / Auto"
         val mbps = bitrateBps / 1_000_000.0
-        return if (mbps >= 1.0) "%.2f Mbps".format(mbps) else "${bitrateBps / 1000} kbps"
+        return if (mbps >= 1.0) String.format(Locale.US, "%.2f Mbps", mbps) else "${bitrateBps / 1000} kbps"
     }
 
     fun formatChannelLayout(channelCount: Int): String = when (channelCount) {
@@ -111,21 +95,19 @@ object StreamDiagnosticsHelper {
 
     fun formatFps(fps: Float): String {
         val rounded = (fps * 10f).toInt() / 10f
-        return if (rounded % 1f == 0f) rounded.toInt().toString() else "%.1f".format(rounded)
+        return if (rounded % 1f == 0f) rounded.toInt().toString() else String.format(Locale.US, "%.1f", rounded)
     }
 
     private fun formatSpeedBps(bytesPerSec: Long): String {
         if (bytesPerSec <= 0L) return "0 KB/s"
         val mb = bytesPerSec / (1024.0 * 1024.0)
-        return if (mb >= 1.0) "%.1f MB/s".format(mb) else "${bytesPerSec / 1024L} KB/s"
+        return if (mb >= 1.0) String.format(Locale.US, "%.1f MB/s", mb) else "${bytesPerSec / 1024L} KB/s"
     }
 
-    fun formatClipboardReport(s: StreamDiagnosticsSnapshot): String = buildString {
-        appendLine("XianStream Cinema Telemetry Report")
-        appendLine("Video: ${s.videoSpec} (${s.videoCodec}, ${s.videoBitrate})")
-        appendLine("Audio: ${s.audioSpec} (${s.audioCodec}) · DSP: ${s.audioPresetLabel}")
-        appendLine("Transport: ${s.transportSpec}")
-        appendLine("Buffer: +${s.bufferAheadSec}s · Hedged Saves: ${s.hedgedSaves} · Dropped: ${s.droppedFrames}")
-        append("Fidelity: ${s.fidelityLabel}")
-    }
+    fun formatClipboardReport(
+        s: StreamDiagnosticsSnapshot,
+        appVersion: String? = null,
+        libraryExtensionVersion: String? = null,
+        history: PlaybackDiagnosticHistory? = null,
+    ): String = StreamDiagnosticsReport.formatClipboardReport(s, appVersion, libraryExtensionVersion, history)
 }

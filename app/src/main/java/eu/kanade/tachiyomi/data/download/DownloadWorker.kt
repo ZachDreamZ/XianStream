@@ -13,6 +13,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.data.notification.Notifications
+import eu.kanade.tachiyomi.ui.player.engine.OfflineTransferGuard
 import eu.kanade.tachiyomi.util.system.activeNetworkState
 import eu.kanade.tachiyomi.util.system.notificationBuilder
 import eu.kanade.tachiyomi.util.system.setForegroundSafely
@@ -23,7 +24,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import mihon.app.di.AppGraph
 import mihon.core.metro.metroGraph
-import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.i18n.R
 import kotlin.time.Duration.Companion.seconds
 
@@ -37,7 +37,7 @@ class DownloadWorker(context: Context, workerParams: WorkerParameters) : Corouti
 
     @Inject private lateinit var downloader: Downloader
 
-    @Inject private lateinit var downloadPreferences: DownloadPreferences
+    @Inject private lateinit var transferGuard: OfflineTransferGuard
 
     init {
         graph.inject(this)
@@ -89,9 +89,7 @@ class DownloadWorker(context: Context, workerParams: WorkerParameters) : Corouti
         val state = applicationContext.activeNetworkState()
         return when {
             !state.isOnline -> applicationContext.getString(R.string.download_notifier_no_network)
-            downloadPreferences.downloadOnlyOverWifi.get() && !state.isWifi ->
-                applicationContext.getString(R.string.download_notifier_text_only_wifi)
-            else -> null
+            else -> transferGuard.networkBlock()?.message
         }
     }
 

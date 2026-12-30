@@ -8,9 +8,11 @@ import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
+import eu.kanade.tachiyomi.ui.player.engine.IdmOfflineVideoDownloader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -50,10 +52,14 @@ class DownloadManager(
     private val downloadPreferences: DownloadPreferences,
     private val downloader: Downloader,
     private val pendingDeleter: DownloadPendingDeleter,
+    private val offlineDownloader: IdmOfflineVideoDownloader,
 ) {
 
     val queueState
         get() = downloader.queueState
+
+    val offlineChanges: StateFlow<Long>
+        get() = offlineDownloader.completedVersion
 
     val isDownloaderRunning
         get() = DownloadWorker.isRunningFlow(context)
@@ -190,7 +196,11 @@ class DownloadManager(
      * @param manga the manga of the chapters.
      */
     fun getDownloadedChapterIds(chapters: List<Chapter>, manga: Manga): Set<Long> {
-        return cache.getDownloadedChapterIds(chapters, manga.title, manga.source)
+        val mangaDownloaded = cache.getDownloadedChapterIds(chapters, manga.title, manga.source)
+        val offlineIds = offlineDownloader.listDownloadedEpisodeIds()
+        if (offlineIds.isEmpty()) return mangaDownloaded
+        val chapterIdSet = chapters.mapTo(HashSet()) { it.id }
+        return mangaDownloaded + offlineIds.filter { it in chapterIdSet }
     }
 
     /**
@@ -273,6 +283,7 @@ class DownloadManager(
             }
 
             downloader.dequeue(filteredChapters)
+            filteredChapters.forEach { offlineDownloader.deleteDownload(it.id) }
 
             val (mangaDir, chapterDirs) = provider.findChapterDirs(filteredChapters, manga, source)
             chapterDirs.forEach { it.delete() }
