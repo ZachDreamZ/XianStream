@@ -554,7 +554,7 @@ class DonghuaPlayerActivity : BaseActivity() {
         val telemetryFlow = remember { MutableStateFlow(IdmStreamTelemetry()) }
         val telemetry by telemetryFlow.collectAsState()
 
-        fun startPendingHlsPrefetch() {
+        fun startPendingHlsPrefetch(startPositionMs: Long) {
             val playlistUrl = pendingHlsPrefetchUrl ?: return
             if (hlsPrefetcher != null) return
             val prefetcher = HlsSegmentPrefetcher(
@@ -568,6 +568,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                 playlistUrl = playlistUrl,
                 headers = pendingHlsPrefetchHeaders,
                 maxSegmentsAhead = videoPrefs.idmReadAheadChunks.get().coerceIn(6, 32),
+                startPositionMs = startPositionMs,
             )
             pendingHlsPrefetchUrl = null
             pendingHlsPrefetchHeaders = null
@@ -899,7 +900,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                         durationMs = player.duration.coerceAtLeast(0L)
                         videoFormatBadge = TrackSelectorHelper.formatVideoBadge(player.videoFormat)
                         applyAudioDsp(player.audioSessionId, latestAudioPreset, latestAudioBoost)
-                        startPendingHlsPrefetch()
+                        startPendingHlsPrefetch(player.currentPosition)
                     } else if (playbackState == Player.STATE_ENDED) {
                         onPersistProgress(player.duration.coerceAtLeast(0L), player.duration.coerceAtLeast(0L))
                         if (latestSleepPreset == SleepTimerPreset.END_OF_EPISODE) {

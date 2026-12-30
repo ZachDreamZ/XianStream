@@ -57,11 +57,16 @@ class HlsSegmentPrefetcher(
         playlistUrl: String,
         headers: Headers? = null,
         maxSegmentsAhead: Int = 18,
+        startPositionMs: Long = 0L,
     ) {
         activeJob?.cancel()
         activeJob = scope.launch {
             runCatching {
-                val segmentUrls = resolveMediaSegments(playlistUrl, headers)
+                val segmentUrls = resolveMediaSegments(
+                    playlistUrl = playlistUrl,
+                    headers = headers,
+                    startPositionMs = startPositionMs.coerceAtLeast(0L),
+                )
                 if (segmentUrls.isEmpty()) return@launch
                 downloadSegmentsInParallel(
                     segmentUrls = segmentUrls.take(maxSegmentsAhead),
@@ -92,7 +97,12 @@ class HlsSegmentPrefetcher(
         prefetchedUrls.clear()
     }
 
-    private fun resolveMediaSegments(playlistUrl: String, headers: Headers?, depth: Int = 0): List<String> {
+    private fun resolveMediaSegments(
+        playlistUrl: String,
+        headers: Headers?,
+        depth: Int = 0,
+        startPositionMs: Long = 0L,
+    ): List<String> {
         if (mayPrefetch?.invoke() == false || depth >= MAX_PLAYLIST_DEPTH) return emptyList()
         val content = fetchText(playlistUrl, headers) ?: return emptyList()
         val lines = content.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
@@ -113,13 +123,33 @@ class HlsSegmentPrefetcher(
                 }
             }
             val variantUrl = bestVariantUrl ?: return emptyList()
-            return resolveMediaSegments(variantUrl, headers, depth + 1)
+            return resolveMediaSegments(variantUrl, headers, depth + 1, startPositionMs)
         }
 
-        // Media playlist: collect all segment URIs
-        return lines
-            .filterNot { it.startsWith("#") }
-            .mapNotNull { resolveRelativeUrl(playlistUrl, it) }
+        // Media playlist: skip segments that end before startPositionMs when EXTINF durations are present
+        val segments = ArrayList<String>()
+        var elapsedSec = 0.0
+        var pendingDurationSec: Double? = null
+        for (line in lines) {
+            if (line.startsWith("#EXTINF:")) {
+                pendingDurationSec = EXTINF_REGEX.find(line)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+                continue
+            }
+            if (line.startsWith("#")) continue
+            val durationSec = pendingDurationSec
+            pendingDurationSec = null
+            val include = if (startPositionMs > 0L && durationSec != null) {
+                val endMs = ((elapsedSec + durationSec) * 1000.0).toLong()
+                elapsedSec += durationSec
+                endMs > startPositionMs
+            } else {
+                true
+            }
+            if (include) {
+                resolveRelativeUrl(playlistUrl, line)?.let(segments::add)
+            }
+        }
+        return segments
     }
 
     private suspend fun downloadSegmentsInParallel(
@@ -241,5 +271,6 @@ class HlsSegmentPrefetcher(
     companion object {
         private const val MAX_PLAYLIST_DEPTH = 3
         private val BANDWIDTH_REGEX = Regex("""BANDWIDTH=(\d+)""")
+        private val EXTINF_REGEX = Regex("""#EXTINF:([\d.]+)""")
     }
 }
