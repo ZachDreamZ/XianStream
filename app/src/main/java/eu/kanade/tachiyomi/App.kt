@@ -269,15 +269,15 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     }
 
     override fun getPackageName(): String {
+        // Capturing a stack trace here costs microseconds on every call, and Chromium can only be on
+        // the stack once a WebView provider has been initialized.
+        if (!WebViewUtil.isWebViewInitialized) return super.getPackageName()
+
         try {
             // Override the value passed as X-Requested-With in WebView requests
-            val stackTrace = Thread.currentThread().stackTrace
-            val isChromiumCall = stackTrace.any { trace ->
-                trace.className.lowercase() in setOf("org.chromium.base.buildinfo", "org.chromium.base.apkinfo") &&
-                    trace.methodName.lowercase() in setOf("getall", "getpackagename", "<init>")
+            if (isChromiumCallStack(Thread.currentThread().stackTrace)) {
+                return WebViewUtil.spoofedPackageName(applicationContext)
             }
-
-            if (isChromiumCall) return WebViewUtil.spoofedPackageName(applicationContext)
         } catch (_: Exception) {
         }
 
@@ -321,3 +321,17 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
 }
 
 private const val ACTION_DISABLE_INCOGNITO_MODE = "tachi.action.DISABLE_INCOGNITO_MODE"
+
+internal fun isChromiumCallStack(stackTrace: Array<StackTraceElement>): Boolean {
+    return stackTrace.any { trace ->
+        (
+            trace.className.equals("org.chromium.base.BuildInfo", ignoreCase = true) ||
+                trace.className.equals("org.chromium.base.ApiInfo", ignoreCase = true)
+            ) &&
+            (
+                trace.methodName.equals("getAll", ignoreCase = true) ||
+                    trace.methodName.equals("getPackageName", ignoreCase = true) ||
+                    trace.methodName.equals("<init>", ignoreCase = true)
+                )
+    }
+}
