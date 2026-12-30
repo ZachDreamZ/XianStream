@@ -326,7 +326,7 @@ internal fun isChromiumCallStack(stackTrace: Array<StackTraceElement>): Boolean 
     return stackTrace.any { trace ->
         (
             trace.className.equals("org.chromium.base.BuildInfo", ignoreCase = true) ||
-                trace.className.equals("org.chromium.base.ApiInfo", ignoreCase = true)
+                trace.className.equals("org.chromium.base.ApkInfo", ignoreCase = true)
             ) &&
             (
                 trace.methodName.equals("getAll", ignoreCase = true) ||

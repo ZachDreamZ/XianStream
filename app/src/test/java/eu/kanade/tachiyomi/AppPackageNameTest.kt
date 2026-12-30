@@ -16,13 +16,13 @@ class AppPackageNameTest {
 
         isChromiumCallStack(
             arrayOf(
-                StackTraceElement("org.chromium.base.ApiInfo", "getPackageName", null, -1),
+                StackTraceElement("org.chromium.base.ApkInfo", "getPackageName", null, -1),
             ),
         ) shouldBe true
 
         isChromiumCallStack(
             arrayOf(
-                StackTraceElement("org.chromium.base.ApiInfo", "<init>", null, -1),
+                StackTraceElement("org.chromium.base.ApkInfo", "<init>", null, -1),
             ),
         ) shouldBe true
     }
