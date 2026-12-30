@@ -28,10 +28,13 @@ import okhttp3.ResponseBody
 import okio.Buffer
 import okio.BufferedSource
 import okio.FileSystem
+import okio.ForwardingSink
 import okio.Path.Companion.toOkioPath
+import okio.Sink
 import okio.Source
 import okio.Timeout
 import okio.buffer
+import okio.sink
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -215,6 +218,39 @@ class MangaCoverFetcherTest {
         body.closed.shouldBeTrue()
     }
 
+    @Test
+    fun `disk full after partial write retries once without caching and returns complete cover`() {
+        val bytes = payload()
+        val file = File(tempDir.toFile(), "cover")
+        val first = RecordingResponseBody(bytes, file)
+        val retry = RecordingResponseBody(bytes, null)
+        val bodies = ArrayDeque(listOf(first, retry))
+        val factory = Call.Factory { request ->
+            networkCallFactory(request.url.toString(), bodies.removeFirst()).newCall(request)
+        }
+        val fetcher = fetcher(
+            isLibraryManga = true,
+            coverFile = file,
+            callFactory = factory,
+            openCoverSink = { target ->
+                object : ForwardingSink(target.sink()) {
+                    override fun write(source: Buffer, byteCount: Long) {
+                        super.write(source, byteCount)
+                        throw IOException("No space left on device")
+                    }
+                }
+            },
+        )
+
+        val result = runBlocking { fetcher.fetch() } as SourceFetchResult
+
+        first.closed.shouldBeTrue()
+        file.exists().shouldBeFalse()
+        bodies.isEmpty().shouldBeTrue()
+        result.readAndClose() shouldBeContent bytes
+        retry.closed.shouldBeTrue()
+    }
+
     private fun payload(): ByteArray = ByteArray(64 * 1024) { ((it * 31 + 7) and 0xFF).toByte() }
 
     private fun options(diskCachePolicy: CachePolicy = CachePolicy.ENABLED): Options {
@@ -248,6 +284,7 @@ class MangaCoverFetcherTest {
         imageLoader: ImageLoader = imageLoader(diskCache = null),
         diskCacheKey: String = "cover-${UUID.randomUUID()}",
         options: Options = options(),
+        openCoverSink: (File) -> Sink = { it.sink() },
     ): MangaCoverFetcher {
         val url = "https://example.test/$diskCacheKey.jpg"
         val resolvedCallFactory = callFactory ?: networkCallFactory(url, checkNotNull(body))
@@ -262,6 +299,7 @@ class MangaCoverFetcherTest {
             getSource = { null },
             callFactoryLazy = lazyOf(resolvedCallFactory),
             imageLoader = imageLoader,
+            openCoverSink = openCoverSink,
         )
     }
 
