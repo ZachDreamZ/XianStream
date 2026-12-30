@@ -18,6 +18,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 ### Removed
 - Remove unused manga reader screens. Episodes open in the player.
 ### Improved
+- Start playing online videos sooner by handing the player the first downloaded bytes immediately instead of waiting for a full download block.
 - Respect Wi-Fi-only settings for offline video downloads and preparing the next episode to play; pause on low storage and keep progress when a download can safely resume.
 - Improve player control labels and touch targets for screen readers and small screens.
 - Include recent playback errors and recovery steps when you copy a diagnostic report, without including stream links or credentials.
