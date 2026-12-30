@@ -122,7 +122,10 @@ jobs:
 
       - name: Run full Android debug lint
         id: android-lint
-        run: ./gradlew :app:lintDebug --build-cache --parallel --max-workers=4 -Dorg.gradle.vfs.watch=false
+        run: |
+          ./gradlew :app:lintDebug --build-cache --parallel --max-workers=4 \
+            -Dorg.gradle.jvmargs="-Xmx6g -Xms512m -XX:+UseG1GC -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
+            -Dorg.gradle.vfs.watch=false
 
       - name: Verify Android lint report
         if: ${{ !cancelled() && steps.android-lint.outcome == 'success' }}
