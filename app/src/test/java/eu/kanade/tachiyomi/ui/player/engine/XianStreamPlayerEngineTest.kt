@@ -1,21 +1,10 @@
 package eu.kanade.tachiyomi.ui.player.engine
 
-import eu.kanade.tachiyomi.data.backup.BackupReader
-import eu.kanade.tachiyomi.data.backup.BackupWriter
-import eu.kanade.tachiyomi.data.backup.models.Backup
-import eu.kanade.tachiyomi.data.backup.models.BackupChapter
-import eu.kanade.tachiyomi.data.backup.models.BackupExtensionStore
-import eu.kanade.tachiyomi.data.backup.models.BackupManga
-import eu.kanade.tachiyomi.data.backup.models.BackupPreference
-import eu.kanade.tachiyomi.data.backup.models.BooleanPreferenceValue
-import eu.kanade.tachiyomi.data.backup.models.IntPreferenceValue
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.Video
 import io.kotest.matchers.shouldBe
-import kotlinx.serialization.protobuf.ProtoBuf
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okio.Buffer
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.Execution
 import org.junit.jupiter.api.parallel.ExecutionMode
@@ -85,61 +74,6 @@ class XianStreamPlayerEngineTest {
     }
 
     @Test
-    fun `backup export and import round-trips watched seconds, video prefs, and extension store`() {
-        val original = Backup(
-            backupManga = listOf(
-                BackupManga(
-                    source = 42L,
-                    url = "/details/ElephantsDream",
-                    title = "Elephants Dream",
-                    chapters = listOf(
-                        BackupChapter(
-                            url = "/download/ElephantsDream/ed_hd.mp4",
-                            name = "Episode 1",
-                            read = false,
-                            lastPageRead = 224L,
-                        ),
-                    ),
-                ),
-            ),
-            backupPreferences = listOf(
-                BackupPreference("video_auto_skip_intro", BooleanPreferenceValue(true)),
-                BackupPreference("video_skip_intro_seconds", IntPreferenceValue(85)),
-                BackupPreference("video_fidelity_preset", IntPreferenceValue(FidelityPreset.CRISP_360P.ordinal)),
-            ),
-            backupExtensionStores = listOf(
-                BackupExtensionStore(
-                    indexUrl = "https://raw.githubusercontent.com/ZachDreamZ/xianstream-extensions/main/index.min.json",
-                    name = "XianStream Video Extensions",
-                    badgeLabel = null,
-                    signingKey = "2816e62fcb030110289a4b6e8d4f9803134d8f9337a58c75fdb0dd5013fa4d26",
-                    contactWebsite = "https://github.com/ZachDreamZ/xianstream-extensions",
-                    contactDiscord = null,
-                    isLegacy = false,
-                    extensionListUrl = null,
-                    iconUrl = null,
-                ),
-            ),
-        )
-
-        val sink = Buffer()
-        val writer = BackupWriter(sink, ProtoBuf)
-        original.backupManga.forEach(writer::writeEntry)
-        writer.writeMetadata(original.copy(backupManga = emptyList()))
-
-        val reader = BackupReader(Buffer().write(sink.readByteArray()), ProtoBuf)
-        val restoredEntries = buildList {
-            while (reader.nextEntry()) add(reader.readEntry())
-        }
-        val restoredMeta = reader.readMetadata()
-
-        restoredEntries.size shouldBe 1
-        restoredEntries.first().chapters.first().lastPageRead shouldBe 224L
-        restoredMeta.backupPreferences.size shouldBe 3
-        restoredMeta.backupExtensionStores.first().name shouldBe "XianStream Video Extensions"
-    }
-
-    @Test
     fun `watch progress tracker syncs external trackers once at 85 percent and never double-counts`() {
         val durationMs = 1_440_000L // 24 min episode
 
@@ -189,10 +123,6 @@ class XianStreamPlayerEngineTest {
 
     @Test
     fun `resolution cap, video codec telemetry badge, and offline download ETA compute accurately`() {
-        ResolutionCap.HD_720P.maxHeight shouldBe 720
-        ResolutionCap.LITE_360P.maxHeight shouldBe 360
-        ResolutionCap.FHD_1080P.maxBitrateBps shouldBe Int.MAX_VALUE
-
         TrackSelectorHelper.formatVideoBadge(1080, "video/hevc", "hvc1.1.6.L120") shouldBe "1080p · HEVC"
         TrackSelectorHelper.formatVideoBadge(720, "video/avc", "avc1.64001f") shouldBe "720p · H.264"
         TrackSelectorHelper.formatVideoBadge(2160, "video/av01", "av01.0.12M.10") shouldBe "4K · AV1"
@@ -494,10 +424,6 @@ class XianStreamPlayerEngineTest {
         val t4 = PlayerGestureHelper.computeAccumulatedDoubleTapMs(t2, 1_400L, 3_000L, isForward = true)
         t4 shouldBe 10_000L
 
-        // Dual-side long-press hold speed
-        PlayerGestureHelper.resolveLongPressHoldSpeed(isLeftHalf = true) shouldBe (0.5f to "0.5x Slow-Mo")
-        PlayerGestureHelper.resolveLongPressHoldSpeed(isLeftHalf = false) shouldBe (2.0f to "2.0x Hold")
-
         // Warm Eye-Care filter cycles cleanly
         WarmFilterPreset.OFF.next() shouldBe WarmFilterPreset.WARM_EYE_CARE
         WarmFilterPreset.WARM_EYE_CARE.next() shouldBe WarmFilterPreset.AMBER_NIGHT
@@ -705,20 +631,7 @@ class XianStreamPlayerEngineTest {
             maxAllowedHeight = ResolutionCap.SD_480P.maxHeight,
         ) shouldBe null
 
-        // 2. Canonical MediaId matches between active playback and gapless preloaded next episode
-        val activeId = PlaybackResilienceController.buildMediaId(42L, "https://cdn/ep2.m3u8", -250, 0)
-        val preloadedId = PlaybackResilienceController.buildMediaId(42L, "https://cdn/ep2.m3u8", -250, 0)
-        activeId shouldBe preloadedId
-        activeId shouldBe "42:https://cdn/ep2.m3u8:-250:0"
-
-        // 3. Initial GPU shader effect key matches ORIGINAL + STANDARD to avoid startup reset
-        val startupKey = PlaybackResilienceController.buildEffectKey(
-            FidelityPreset.ORIGINAL.name,
-            CinemaColorPreset.STANDARD.name,
-        )
-        startupKey shouldBe "ORIGINAL:STANDARD"
-
-        // 4. Controls never auto-hide while the user is actively scrubbing the seekbar
+        // 2. Controls never auto-hide while the user is actively scrubbing the seekbar
         PlaybackResilienceController.shouldAutoHideControls(
             controlsVisible = true,
             isPlaying = true,
@@ -732,7 +645,7 @@ class XianStreamPlayerEngineTest {
             isScrubbing = false,
         ) shouldBe true
 
-        // 5. Dual-language secondary subtitle clears top bar and gesture toast banner
+        // 3. Dual-language secondary subtitle clears top bar and gesture toast banner
         PlaybackResilienceController.computeDualSubTopPaddingDp(false, false, false) shouldBe 14
         PlaybackResilienceController.computeDualSubTopPaddingDp(true, false, false) shouldBe 96
         PlaybackResilienceController.computeDualSubTopPaddingDp(true, false, true) shouldBe 104

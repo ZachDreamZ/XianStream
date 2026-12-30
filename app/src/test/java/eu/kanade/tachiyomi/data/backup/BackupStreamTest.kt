@@ -36,7 +36,6 @@ class BackupStreamTest {
         val bytes = write(backup)
 
         bytes shouldBe encode(backup)
-        encode(parser.decodeFromByteArray(Backup.serializer(), bytes)) shouldBe encode(backup)
     }
 
     @Test

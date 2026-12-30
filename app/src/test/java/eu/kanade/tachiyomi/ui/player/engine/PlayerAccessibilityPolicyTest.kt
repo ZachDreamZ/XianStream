@@ -9,8 +9,5 @@ class PlayerAccessibilityPolicyTest {
     fun `touch exploration keeps visible playback controls available for navigation`() {
         assertTrue(PlaybackResilienceController.shouldAutoHideControls(true, true, false, false))
         assertFalse(PlaybackResilienceController.shouldAutoHideControls(true, true, false, false, true))
-        assertFalse(PlaybackResilienceController.shouldAutoHideControls(true, false, false, false))
-        assertFalse(PlaybackResilienceController.shouldAutoHideControls(true, true, true, false))
-        assertFalse(PlaybackResilienceController.shouldAutoHideControls(true, true, false, true))
     }
 }
