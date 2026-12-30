@@ -22,7 +22,15 @@ class LocalCoverManager(
 ) {
 
     fun find(mangaUrl: String): UniFile? {
-        return fileSystem.getFilesInMangaDirectory(mangaUrl)
+        return find(fileSystem.getFilesInMangaDirectory(mangaUrl))
+    }
+
+    fun find(mangaDir: UniFile): UniFile? {
+        return find(mangaDir.listFiles().orEmpty().toList())
+    }
+
+    fun find(files: List<UniFile>): UniFile? {
+        return files
             // Get all file whose names start with "cover"
             .filter { it.isFile && it.nameWithoutExtension.equals("cover", ignoreCase = true) }
             // Get the first actual image

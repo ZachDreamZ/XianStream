@@ -99,15 +99,22 @@ class LocalSource(
             // Filter out files that are hidden and is not a folder
             .filter { it.isDirectory && !it.name.orEmpty().startsWith('.') }
             .distinctBy { it.name }
-            .filter {
-                if (lastModifiedLimit == 0L && query.isBlank()) {
-                    true
-                } else if (lastModifiedLimit == 0L) {
-                    it.name.orEmpty().contains(query, ignoreCase = true)
-                } else {
-                    it.lastModified() >= lastModifiedLimit
-                }
+
+        val lastModifiedByDir = if (lastModifiedLimit != 0L || filters.any { it is OrderBy.Latest }) {
+            mangaDirs.associateWith { it.lastModified() }
+        } else {
+            emptyMap()
+        }
+
+        mangaDirs = mangaDirs.filter {
+            if (lastModifiedLimit == 0L && query.isBlank()) {
+                true
+            } else if (lastModifiedLimit == 0L) {
+                it.name.orEmpty().contains(query, ignoreCase = true)
+            } else {
+                (lastModifiedByDir[it] ?: 0L) >= lastModifiedLimit
             }
+        }
 
         filters.forEach { filter ->
             when (filter) {
@@ -120,9 +127,9 @@ class LocalSource(
                 }
                 is OrderBy.Latest -> {
                     mangaDirs = if (filter.state!!.ascending) {
-                        mangaDirs.sortedBy(UniFile::lastModified)
+                        mangaDirs.sortedBy { lastModifiedByDir[it] ?: 0L }
                     } else {
-                        mangaDirs.sortedByDescending(UniFile::lastModified)
+                        mangaDirs.sortedByDescending { lastModifiedByDir[it] ?: 0L }
                     }
                 }
                 else -> {
@@ -138,8 +145,8 @@ class LocalSource(
                         title = mangaDir.name.orEmpty()
                         url = mangaDir.name.orEmpty()
 
-                        // Try to find the cover
-                        coverManager.find(mangaDir.name.orEmpty())?.let {
+                        // Try to find the cover without re-calling baseDir.findFile(name)
+                        coverManager.find(mangaDir)?.let {
                             thumbnail_url = it.uri.toString()
                         }
                     }
@@ -163,14 +170,15 @@ class LocalSource(
 
     // Manga details related
     private suspend fun getMangaDetails(manga: SManga): SManga = withContext(Dispatchers.IO) {
-        coverManager.find(manga.url)?.let {
+        val mangaDir = fileSystem.getMangaDirectory(manga.url)
+        val mangaDirFiles = mangaDir?.listFiles().orEmpty().toList()
+        coverManager.find(mangaDirFiles)?.let {
             manga.thumbnail_url = it.uri.toString()
         }
 
         // Augment manga details based on metadata files
         try {
-            val mangaDir = fileSystem.getMangaDirectory(manga.url) ?: error("${manga.url} is not a valid directory")
-            val mangaDirFiles = mangaDir.listFiles().orEmpty()
+            if (mangaDir == null) error("${manga.url} is not a valid directory")
 
             val comicInfoFile = mangaDirFiles
                 .firstOrNull { it.name == COMIC_INFO_FILE }
