@@ -55,7 +55,9 @@ class HlsSegmentPrefetcherBenchmarkTest {
             val seg0 = fetchBytes(client, "http://127.0.0.1:${server.port}/seg0.ts")
             assertEquals(SEGMENT_BYTES, seg0.size)
             Thread.sleep(500)
-            println("HLS_DROP_SEG1 totalSegRequests=${server.segRequests.get()} requested=${server.requestedSegs.sorted()}")
+            println(
+                "HLS_DROP_SEG1 totalSegRequests=${server.segRequests.get()} requested=${server.requestedSegs.sorted()}",
+            )
         } finally {
             prefetcher.release()
             server.stop()
