@@ -267,7 +267,7 @@ class TtlDiskCacheTest {
     }
 
     @Test
-    fun `keeps every entry written from several threads`() = runBlocking {
+    fun `keeps every entry written from several threads`(): Unit = runBlocking {
         val scope = CoroutineScope(SupervisorJob())
         try {
             val cache = TtlDiskCache(directory, index, 1.hours, scope, Duration.ZERO, Dispatchers.IO, now = { time })
