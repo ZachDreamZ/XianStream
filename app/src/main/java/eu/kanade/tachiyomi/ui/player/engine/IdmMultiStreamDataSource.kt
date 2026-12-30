@@ -9,25 +9,22 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.Headers
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -85,9 +82,10 @@ class IdmMultiStreamDataSource(
     private var readPosition: Long = 0L
     private var bytesRemaining: Long = C.LENGTH_UNSET.toLong()
     private var opened: Boolean = false
+    private var windowArmed: Boolean = false
 
     private var scope: CoroutineScope? = null
-    private val chunkMap = ConcurrentHashMap<Long, CompletableDeferred<ByteArray>>()
+    private val chunkMap = ConcurrentHashMap<Long, ChunkSlot>()
     private val chunkJobs = ConcurrentHashMap<Long, Job>()
     private val activeWorkerCount = AtomicInteger(0)
     private val hedgedSaveCount = AtomicInteger(0)
@@ -113,6 +111,7 @@ class IdmMultiStreamDataSource(
         chunkJobs.values.forEach { it.cancel() }
         chunkJobs.clear()
         chunkMap.clear()
+        windowArmed = false
         if (opened) {
             opened = false
             transferEnded()
@@ -128,14 +127,20 @@ class IdmMultiStreamDataSource(
             return openFallback(dataSpec)
         }
 
-        val probedLength = probeRangeSupport(currentUrl, requestHeaders)
-        if (probedLength == null || probedLength <= chunkSizeBytes) {
+        val startPosition = dataSpec.position.coerceAtLeast(0L)
+        val firstChunkIndex = startPosition / chunkSizeBytes
+        val firstChunkStart = firstChunkIndex * chunkSizeBytes
+        val firstChunkEnd = firstChunkStart + chunkSizeBytes - 1
+        val firstResponse = openRangeResponse(firstChunkStart, firstChunkEnd)
+        val probedLength = contentLengthFrom(firstResponse, firstChunkStart)
+        if (firstResponse == null || probedLength == null || probedLength <= chunkSizeBytes) {
+            firstResponse?.close()
             return openFallback(dataSpec)
         }
 
         transferInitializing(dataSpec)
         totalLength = probedLength
-        readPosition = dataSpec.position.coerceAtLeast(0L)
+        readPosition = startPosition
         bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
             min(dataSpec.length, totalLength - readPosition)
         } else {
@@ -154,7 +159,13 @@ class IdmMultiStreamDataSource(
         opened = true
 
         transferStarted(dataSpec)
-        scheduleSlidingWindow(readPosition)
+        // Only the playhead chunk starts now. Parallel read-ahead waits until the first
+        // read() has bytes so extra sockets cannot starve time-to-first-frame.
+        launchChunkFetch(
+            chunkIndex = firstChunkIndex,
+            highPriority = true,
+            primedResponse = firstResponse,
+        )
         publishTelemetry(isIdmActive = true, modeLabel = "IDM v3 ${effectiveLimit.get()}x")
         return bytesRemaining
     }
@@ -168,22 +179,20 @@ class IdmMultiStreamDataSource(
         val chunkIndex = readPosition / chunkSizeBytes
         val offsetInChunk = (readPosition % chunkSizeBytes).toInt()
 
-        scheduleSlidingWindow(readPosition)
+        val slot = chunkMap[chunkIndex] ?: launchChunkFetch(chunkIndex, highPriority = true)
 
-        val deferred = chunkMap[chunkIndex]
-            ?: launchChunkFetch(chunkIndex, highPriority = true)
-
-        val chunkData = try {
-            runBlocking { awaitWithAdaptiveHedge(chunkIndex, deferred) }
+        try {
+            slot.awaitFilledBeyond(offsetInChunk)
         } catch (e: Exception) {
             throw IOException("IDM v3 chunk $chunkIndex failed for $currentUrl", e)
         }
 
-        if (offsetInChunk >= chunkData.size) {
+        val filled = slot.filled
+        if (offsetInChunk >= filled) {
             return C.RESULT_END_OF_INPUT
         }
 
-        val bytesAvailableInChunk = chunkData.size - offsetInChunk
+        val bytesAvailableInChunk = filled - offsetInChunk
         val toRead = min(
             min(length, bytesAvailableInChunk),
             if (bytesRemaining == C.LENGTH_UNSET.toLong()) {
@@ -193,12 +202,17 @@ class IdmMultiStreamDataSource(
             },
         )
 
-        System.arraycopy(chunkData, offsetInChunk, buffer, offset, toRead)
+        System.arraycopy(slot.bytes, offsetInChunk, buffer, offset, toRead)
         readPosition += toRead
         if (bytesRemaining != C.LENGTH_UNSET.toLong()) {
             bytesRemaining -= toRead
         }
         bytesTransferred(toRead)
+
+        if (!windowArmed) {
+            windowArmed = true
+            scheduleSlidingWindow(readPosition)
+        }
 
         val newChunkIndex = readPosition / chunkSizeBytes
         if (newChunkIndex > chunkIndex) {
@@ -223,6 +237,7 @@ class IdmMultiStreamDataSource(
         chunkJobs.clear()
         chunkMap.clear()
         activeWorkerCount.set(0)
+        windowArmed = false
         if (opened) {
             opened = false
             transferEnded()
@@ -233,64 +248,6 @@ class IdmMultiStreamDataSource(
     private fun computeAdaptiveHedgeDelayMs(): Long {
         val ema = emaChunkLatencyMs.get()
         return ((ema * 9L) / 5L).coerceIn(MIN_HEDGE_DELAY_MS, MAX_HEDGE_DELAY_MS)
-    }
-
-    /**
-     * Adaptive tail-latency straggler killer: computes a dynamic hedge deadline from
-     * live EMA chunk latency and races a duplicate fetch on a fresh socket if stalled.
-     */
-    private suspend fun awaitWithAdaptiveHedge(
-        chunkIndex: Long,
-        primary: CompletableDeferred<ByteArray>,
-    ): ByteArray {
-        if (primary.isCompleted) return primary.await()
-        val localScope = scope ?: return primary.await()
-        val hedgeDelayMs = computeAdaptiveHedgeDelayMs()
-
-        val timer = localScope.async {
-            delay(hedgeDelayMs)
-            Unit
-        }
-
-        val fastResult: ByteArray? = select {
-            primary.onAwait { it }
-            timer.onAwait { null }
-        }
-        timer.cancel()
-        if (fastResult != null) return fastResult
-
-        // Primary stalled beyond adaptive P90 threshold — fire hedged race on fresh socket
-        val chunkStart = chunkIndex * chunkSizeBytes
-        val chunkEnd = min(chunkStart + chunkSizeBytes - 1, totalLength - 1)
-        val primaryWrapped = localScope.async { runCatching { primary.await() } }
-        val hedgeWrapped = localScope.async { runCatching { fetchRangeWithRetry(chunkStart, chunkEnd) } }
-
-        val first = select<Pair<Boolean, Result<ByteArray>>> {
-            primaryWrapped.onAwait { false to it }
-            hedgeWrapped.onAwait { true to it }
-        }
-        val (fromHedge, firstResult) = first
-        if (firstResult.isSuccess) {
-            val bytes = firstResult.getOrThrow()
-            if (fromHedge) {
-                hedgedSaveCount.incrementAndGet()
-                primary.complete(bytes)
-                chunkJobs.remove(chunkIndex)?.cancel()
-                primaryWrapped.cancel()
-            } else {
-                hedgeWrapped.cancel()
-            }
-            return bytes
-        }
-        // First branch failed — allow surviving branch to finish before failing
-        val fallbackResult = if (fromHedge) primaryWrapped.await() else hedgeWrapped.await()
-        val bytes = fallbackResult.getOrThrow()
-        if (!fromHedge) {
-            hedgedSaveCount.incrementAndGet()
-            primary.complete(bytes)
-            chunkJobs.remove(chunkIndex)?.cancel()
-        }
-        return bytes
     }
 
     private fun openFallback(dataSpec: DataSpec): Long {
@@ -320,108 +277,117 @@ class IdmMultiStreamDataSource(
         }
     }
 
-    private fun launchChunkFetch(chunkIndex: Long, highPriority: Boolean): CompletableDeferred<ByteArray> {
-        val deferred = CompletableDeferred<ByteArray>()
-        val existing = chunkMap.putIfAbsent(chunkIndex, deferred)
-        if (existing != null) return existing
-
+    private fun launchChunkFetch(
+        chunkIndex: Long,
+        highPriority: Boolean,
+        primedResponse: Response? = null,
+    ): ChunkSlot {
         val chunkStart = chunkIndex * chunkSizeBytes
         val chunkEnd = min(chunkStart + chunkSizeBytes - 1, totalLength - 1)
+        val capacity = (chunkEnd - chunkStart + 1).toInt().coerceAtLeast(0)
+        val slot = ChunkSlot(capacity)
+        val existing = chunkMap.putIfAbsent(chunkIndex, slot)
+        if (existing != null) {
+            primedResponse?.close()
+            return existing
+        }
 
         val activeScope = scope
         if (activeScope == null) {
+            primedResponse?.close()
             chunkMap.remove(chunkIndex)
-            deferred.completeExceptionally(IOException("IDM DataSource closed before chunk $chunkIndex launch"))
-            return deferred
+            slot.markFailed(IOException("IDM DataSource closed before chunk $chunkIndex launch"))
+            return slot
         }
 
         val job = activeScope.launch {
             val sem = workerSemaphore ?: run {
+                primedResponse?.close()
                 chunkMap.remove(chunkIndex)
-                deferred.completeExceptionally(IOException("IDM worker semaphore unavailable"))
+                slot.markFailed(IOException("IDM worker semaphore unavailable"))
                 return@launch
             }
             try {
-                val bytes = if (highPriority) {
-                    fetchRangeWithRetry(chunkStart, chunkEnd)
+                if (highPriority) {
+                    fetchRangeWithRetry(slot, chunkStart, chunkEnd, primedResponse)
                 } else {
+                    primedResponse?.close()
                     // Respect AIMD effective concurrency limit during CDN throttling
                     while (activeWorkerCount.get() >= effectiveLimit.get()) {
                         delay(40L)
                     }
                     sem.withPermit {
-                        fetchRangeWithRetry(chunkStart, chunkEnd)
+                        fetchRangeWithRetry(slot, chunkStart, chunkEnd, primedResponse = null)
                     }
                 }
-                deferred.complete(bytes)
+                slot.markComplete()
             } catch (t: Throwable) {
                 chunkMap.remove(chunkIndex)
-                deferred.completeExceptionally(t)
+                slot.markFailed(t)
             } finally {
                 chunkJobs.remove(chunkIndex)
             }
         }
         chunkJobs[chunkIndex] = job
-        return deferred
+        return slot
     }
 
-    private suspend fun fetchRangeWithRetry(start: Long, end: Long): ByteArray {
+    private suspend fun fetchRangeWithRetry(
+        slot: ChunkSlot,
+        start: Long,
+        end: Long,
+        primedResponse: Response?,
+    ) {
         var attempt = 0
         var lastError: Throwable? = null
         val maxConfigured = parallelConnections.coerceIn(2, 16)
+        var pendingResponse = primedResponse
 
         while (attempt < MAX_CHUNK_RETRIES) {
             activeWorkerCount.incrementAndGet()
             val t0 = System.currentTimeMillis()
             try {
-                val reqBuilder = Request.Builder()
-                    .url(currentUrl)
-                    .header("Range", "bytes=$start-$end")
-                requestHeaders.forEach { (k, v) ->
-                    if (!k.equals("Range", ignoreCase = true)) {
-                        reqBuilder.header(k, v)
-                    }
+                val response = pendingResponse ?: openRangeResponse(start, end)
+                pendingResponse = null
+                if (response == null) {
+                    throw IOException("HTTP range $start-$end failed for $currentUrl")
                 }
-                val call = okHttpClient.newCall(reqBuilder.build())
-                val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
-                    if (cause != null) call.cancel()
-                }
-                try {
-                    call.execute().use { response ->
-                        val expectedLen = end - start + 1L
-                        val isBounded200 = response.code == 200 && start == 0L &&
-                            response.body.contentLength() in 1L..expectedLen
-                        if (response.code == 206 || isBounded200) {
-                            val bytes = response.body.bytes()
-                            val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(10L)
-                            updateEmaLatency(elapsed)
-                            windowBytesDownloaded.addAndGet(bytes.size.toLong())
+                response.use { resp ->
+                    val expectedLen = end - start + 1L
+                    val isBounded200 = resp.code == 200 && start == 0L &&
+                        resp.body.contentLength() in 1L..expectedLen
+                    if (resp.code == 206 || isBounded200) {
+                        slot.resetForRetry()
+                        streamBodyInto(slot, resp)
+                        val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(10L)
+                        updateEmaLatency(elapsed)
 
-                            // AIMD Additive Increase: gently ramp back up after 6 clean chunks
-                            if (cleanStreak.incrementAndGet() >= 6) {
-                                cleanStreak.set(0)
-                                effectiveLimit.updateAndGet { cur -> min(maxConfigured, cur + 1) }
-                            }
-                            return bytes
-                        }
-                        if (response.code == 429 || response.code == 503) {
-                            // AIMD Multiplicative Decrease on CDN rate-limit/congestion
+                        // AIMD Additive Increase: gently ramp back up after 6 clean chunks
+                        if (cleanStreak.incrementAndGet() >= 6) {
                             cleanStreak.set(0)
-                            effectiveLimit.updateAndGet { cur -> max(2, cur / 2) }
-                            val retryAfterSec = response.header("Retry-After")?.toLongOrNull()?.coerceIn(1L, 5L)
-                            if (retryAfterSec != null) {
-                                delay(retryAfterSec * 1_000L)
-                            }
+                            effectiveLimit.updateAndGet { cur -> min(maxConfigured, cur + 1) }
                         }
-                        throw IOException("HTTP ${response.code} for range $start-$end")
+                        return
                     }
-                } finally {
-                    cancelHandle.dispose()
+                    if (resp.code == 429 || resp.code == 503) {
+                        // AIMD Multiplicative Decrease on CDN rate-limit/congestion
+                        cleanStreak.set(0)
+                        effectiveLimit.updateAndGet { cur -> max(2, cur / 2) }
+                        val retryAfterSec = resp.header("Retry-After")?.toLongOrNull()?.coerceIn(1L, 5L)
+                        if (retryAfterSec != null) {
+                            delay(retryAfterSec * 1_000L)
+                        }
+                    }
+                    throw IOException("HTTP ${resp.code} for range $start-$end")
                 }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 lastError = t
                 attempt++
+                if (slot.filled > 0 && slot.consumed) {
+                    throw IOException("Failed range $start-$end after partial read", t)
+                }
+                slot.resetForRetry()
                 if (attempt < MAX_CHUNK_RETRIES) {
                     delay(180L * (1L shl attempt))
                 }
@@ -432,29 +398,45 @@ class IdmMultiStreamDataSource(
         throw IOException("Failed range $start-$end after $MAX_CHUNK_RETRIES retries", lastError)
     }
 
+    private fun streamBodyInto(slot: ChunkSlot, response: Response) {
+        val input = response.body.byteStream()
+        val buffer = ByteArray(STREAM_BUFFER_BYTES)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            slot.append(buffer, 0, read)
+            windowBytesDownloaded.addAndGet(read.toLong())
+        }
+    }
+
+    private fun openRangeResponse(start: Long, end: Long): Response? {
+        return runCatching {
+            val reqBuilder = Request.Builder()
+                .url(currentUrl)
+                .header("Range", "bytes=$start-$end")
+            requestHeaders.forEach { (k, v) ->
+                if (!k.equals("Range", ignoreCase = true)) {
+                    reqBuilder.header(k, v)
+                }
+            }
+            val call = okHttpClient.newCall(reqBuilder.build())
+            call.execute()
+        }.getOrNull()
+    }
+
+    private fun contentLengthFrom(response: Response?, rangeStart: Long): Long? {
+        if (response == null) return null
+        if (response.code != 206) return null
+        val contentRange = response.header("Content-Range") ?: return null
+        return contentRange.substringAfter('/', "").toLongOrNull()
+            ?.takeIf { it > rangeStart }
+    }
+
     private fun updateEmaLatency(sampleMs: Long) {
         emaChunkLatencyMs.updateAndGet { prev ->
             // Alpha = 0.25 exponential moving average
             ((prev * 3L) + sampleMs) / 4L
         }
-    }
-
-    private fun probeRangeSupport(url: String, headers: Map<String, String>): Long? {
-        return runCatching {
-            val reqBuilder = Request.Builder()
-                .url(url)
-                .header("Range", "bytes=0-0")
-            headers.forEach { (k, v) ->
-                if (!k.equals("Range", ignoreCase = true)) {
-                    reqBuilder.header(k, v)
-                }
-            }
-            okHttpClient.newCall(reqBuilder.build()).execute().use { response ->
-                if (response.code != 206) return@use null
-                val contentRange = response.header("Content-Range") ?: return@use null
-                contentRange.substringAfter('/', "").toLongOrNull()
-            }
-        }.getOrNull()
     }
 
     private fun evictChunksBefore(minKeepChunk: Long) {
@@ -491,7 +473,9 @@ class IdmMultiStreamDataSource(
                 effectiveLimit.set(3)
             }
         }
-        val completedAhead = chunkMap.values.count { it.isCompleted && !it.isCancelled }.toLong() * chunkSizeBytes
+        val completedAhead = chunkMap.values.sumOf { slot ->
+            if (slot.complete) slot.filled.toLong() else 0L
+        }
         flow.value = IdmStreamTelemetry(
             activeConnections = activeWorkerCount.get().coerceAtLeast(if (isIdmActive) 1 else 0),
             maxConnections = parallelConnections,
@@ -523,11 +507,74 @@ class IdmMultiStreamDataSource(
         )
     }
 
+    private class ChunkSlot(capacity: Int) {
+        val bytes = ByteArray(capacity.coerceAtLeast(0))
+
+        @Volatile var filled: Int = 0
+            private set
+
+        @Volatile var complete: Boolean = false
+            private set
+
+        @Volatile var failure: Throwable? = null
+            private set
+
+        @Volatile var consumed: Boolean = false
+        private val lock = Object()
+
+        fun append(src: ByteArray, offset: Int, length: Int) {
+            if (length <= 0) return
+            synchronized(lock) {
+                if (complete || failure != null) return
+                val space = bytes.size - filled
+                val toCopy = min(length, space)
+                if (toCopy <= 0) return
+                System.arraycopy(src, offset, bytes, filled, toCopy)
+                filled += toCopy
+                lock.notifyAll()
+            }
+        }
+
+        fun markComplete() {
+            synchronized(lock) {
+                complete = true
+                lock.notifyAll()
+            }
+        }
+
+        fun markFailed(error: Throwable) {
+            synchronized(lock) {
+                failure = error
+                lock.notifyAll()
+            }
+        }
+
+        fun resetForRetry() {
+            synchronized(lock) {
+                if (consumed) return
+                filled = 0
+                complete = false
+                failure = null
+            }
+        }
+
+        fun awaitFilledBeyond(offset: Int) {
+            synchronized(lock) {
+                while (filled <= offset && !complete && failure == null) {
+                    lock.wait()
+                }
+            }
+            consumed = true
+            failure?.let { throw it }
+        }
+    }
+
     companion object {
         private const val MAX_CHUNK_RETRIES = 4
         private const val FAST_START_CHUNK_BYTES = 256 * 1024
         private const val DEFAULT_EMA_LATENCY_MS = 750L
         private const val MIN_HEDGE_DELAY_MS = 650L
         private const val MAX_HEDGE_DELAY_MS = 2_800L
+        private const val STREAM_BUFFER_BYTES = 16 * 1024
     }
 }
