@@ -159,6 +159,31 @@ class XianStreamPlayerEngineTest {
     }
 
     @Test
+    fun `invalid chapter timestamps cannot trigger automatic playback skips`() {
+        val parsed = ChapterMarkerSkipParser.parseNamedChapters(
+            listOf(
+                NamedChapterMarker("Opening", -15_000L, 65_000L),
+                NamedChapterMarker("Ending", Long.MIN_VALUE, Long.MIN_VALUE + 60_000L),
+                NamedChapterMarker("OP", 180_000L, 120_000L),
+                NamedChapterMarker("ED", 300_000L, 300_000L),
+            ),
+        )
+        parsed.opWindow shouldBe null
+        parsed.edStartMs shouldBe null
+
+        val validAfterInvalid = ChapterMarkerSkipParser.parseNamedChapters(
+            listOf(
+                NamedChapterMarker("Opening", -15_000L, 65_000L),
+                NamedChapterMarker("Ending", -10_000L, 80_000L),
+                NamedChapterMarker("OP", 20_000L, 90_000L),
+                NamedChapterMarker("ED", 1_200_000L, 1_260_000L),
+            ),
+        )
+        validAfterInvalid.opWindow shouldBe LearnedOpWindow(startMs = 20_000L, skipSeconds = 70)
+        validAfterInvalid.edStartMs shouldBe 1_200_000L
+    }
+
+    @Test
     fun `CinemaAudioEngine maps DSP curves and safe loudness gain across hardware bands`() {
         CinemaAudioPreset.fromOrdinalSafe(99) shouldBe CinemaAudioPreset.STANDARD
         CinemaAudioPreset.STANDARD.next() shouldBe CinemaAudioPreset.VOICE

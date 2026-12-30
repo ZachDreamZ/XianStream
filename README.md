@@ -26,9 +26,9 @@ Stream donghua and download episodes for offline viewing on Android. XianStream 
 
 ## Streaming engine
 - **AIMD Congestion-Aware Multi-Stream (`IdmMultiStreamDataSource`)**: Splits direct MP4/MKV/WebM streams across up to 16 parallel byte-range sockets, automatically caps to 3 sockets on ~1 Mbps links to prevent TCP thrashing, backs off cleanly on HTTP `429`/`503`, and recovers additively on fast Wi-Fi/5G.
-- **Adaptive P90 Hedged Straggler-Killer (Streaming + Offline)**: Measures live EMA chunk latency and races a duplicate fetch on a fresh socket whenever any chunk stalls past `clamp(ema * 1.8, 650ms, 3000ms)`—eliminating tail-latency freezes during both live playback and offline downloads.
+- **Adaptive P90 Hedged Straggler-Killer (Streaming + Offline)**: Measures live EMA chunk latency and races a duplicate fetch on a fresh socket whenever any chunk stalls past `clamp(ema * 1.8, 650ms, 2800ms)` during playback, or `clamp(ema * 1.8, 700ms, 3000ms)` during offline downloads.
 - **IDM v4 Offline Downloader (`IdmOfflineVideoDownloader`)**: Pre-allocated `FileChannel` `pwrite` resume checkpoints, parallel sidecar `.srt`/`.ass`/`.vtt` subtitle downloads, 256 KB buffered HLS-to-`.ts` lossless merging, and live ETA / peak-throughput telemetry.
-- **Happy Eyeballs & Next-Episode Pre-Buffer (`VideoCacheManager`)**: OkHttp `fastFallback(true)`, persistent 2–4 GB LRU `SimpleCache`, and automatic 6 MB next-episode pre-buffering at 65% watch progress.
+- **Happy Eyeballs & Next-Episode Pre-Buffer (`VideoCacheManager`)**: OkHttp `fastFallback(true)`, persistent LRU `SimpleCache` (2 GB by default, configurable), and automatic 24 MiB next-episode pre-buffering at 65% watch progress.
 
 ## Player
 - **Frosted Obsidian Glass HUD (`JadeCinemaPill.kt`)**: Hairline jade (`#2DD4BF`) and imperial gold (`#E8C06A`) dock pills with spring-physics transitions and an animated pulsing **Live Telemetry Pill** showing real-time resolution & codec (`1080p · HEVC`), IDM connections, throughput, buffer ahead, and stalls killed.
@@ -39,7 +39,15 @@ Stream donghua and download episodes for offline viewing on Android. XianStream 
 - **Full Cinema Controls**: Netflix-style 5s Up Next card, Crunchyroll-style Cinema Settings (OP duration, live White/Xianxia Gold subtitles, subtitle scale, GPU fidelity), Sleep Timer with 5s audio fade-out, 200% `LoudnessEnhancer` audio boost, double-tap `±10s`, swipe brightness/volume, `2.0x` hold, persisted playback speed, PiP, and screen lock.
 
 ## Extensions
-XianStream isolates video plugins with `xianstream.extension` and `libVersion 2.0`, using `ExtensionInstaller.PRIVATE` by default for smooth installation on Huawei EMUI / HarmonyOS and Android 8–16 devices. Add the official repository under **Settings → Browse → Extension repos**:
+XianStream loads video plugins that declare `xianstream.extension` and `libVersion 2.0`. The default installer is the standard Android **PackageInstaller**. On MIUI, the default is **Legacy**, because PackageInstaller sessions are unreliable there.
+
+Huawei EMUI / HarmonyOS devices can fail to install extensions with PackageInstaller. To switch to the private installer:
+
+1. Open **More → Settings → Advanced**.
+2. Under **Extensions**, open **Installer**.
+3. Choose **Private**. Private installation stores the extension inside the app and does not use the system package installer.
+
+Add the official repository under **More → Settings → Browse → Extension stores**:
 
 ```text
 https://raw.githubusercontent.com/ZachDreamZ/xianstream-extensions/main/index.min.json
