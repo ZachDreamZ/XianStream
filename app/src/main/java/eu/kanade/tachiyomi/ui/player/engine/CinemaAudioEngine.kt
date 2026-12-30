@@ -2,7 +2,9 @@ package eu.kanade.tachiyomi.ui.player.engine
 
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
+import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
 import kotlin.math.roundToInt
 
 /**
@@ -34,6 +36,7 @@ enum class CinemaAudioPreset(
  * Lifecycle-safe native Android audio DSP engine combining [Equalizer] and [LoudnessEnhancer].
  * Always call [release] from Activity.onDestroy() to avoid native AudioEffect leaks.
  */
+@OptIn(UnstableApi::class)
 class CinemaAudioEngine {
 
     private var equalizer: Equalizer? = null

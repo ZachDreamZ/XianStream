@@ -76,6 +76,17 @@ fun LibraryContent(
             )
         }
 
+        if (selection.isEmpty() && searchQuery.isNullOrEmpty() && !hasActiveFilters && categories.isNotEmpty()) {
+            val allLibraryManga = remember(categories, getItemsForCategory) {
+                categories.flatMap { cat -> getItemsForCategory(cat).map { it.libraryManga } }
+            }
+            DonghuaHomeHub(
+                allLibraryManga = allLibraryManga,
+                onClickDonghua = onClickManga,
+                onContinueWatching = onContinueReadingClicked,
+            )
+        }
+
         PullRefresh(
             refreshing = isRefreshing,
             enabled = selection.isEmpty(),
