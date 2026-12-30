@@ -73,15 +73,21 @@ class ExtensionStoreRepositoryImpl(
 
     override suspend fun refreshAll() {
         try {
-            val refreshed = stores.first().mapNotNull { store ->
-                service.fetch(store.indexUrl)
-                    .onFailure {
-                        logcat(LogPriority.ERROR, it) {
-                            "Failed to refresh extension store '${store.name} (${store.indexUrl})'"
-                        }
+            val refreshed = supervisorScope {
+                stores.first().map { store ->
+                    async {
+                        service.fetch(store.indexUrl)
+                            .onFailure {
+                                this@ExtensionStoreRepositoryImpl.logcat(LogPriority.ERROR, it) {
+                                    "Failed to refresh extension store '${store.name} (${store.indexUrl})'"
+                                }
+                            }
+                            .getOrNull()
+                            ?.let { store.indexUrl to it }
                     }
-                    .getOrNull()
-                    ?.let { store.indexUrl to it }
+                }
+                    .awaitAll()
+                    .filterNotNull()
             }
             database.transaction {
                 refreshed.forEach { (indexUrl, store) ->
