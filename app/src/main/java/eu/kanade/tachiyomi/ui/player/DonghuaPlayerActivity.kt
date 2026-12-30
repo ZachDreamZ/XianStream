@@ -120,7 +120,7 @@ import eu.kanade.tachiyomi.source.model.SubtitleTrack
 import eu.kanade.tachiyomi.source.model.Video
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import eu.kanade.tachiyomi.ui.player.engine.AbLoopState
-import eu.kanade.tachiyomi.ui.player.engine.AssStyledCue
+import eu.kanade.tachiyomi.ui.player.engine.AssDocument
 import eu.kanade.tachiyomi.ui.player.engine.AssSubtitleParser
 import eu.kanade.tachiyomi.ui.player.engine.ChapterMarkerSkipParser
 import eu.kanade.tachiyomi.ui.player.engine.CinemaAudioEngine
@@ -704,7 +704,7 @@ class DonghuaPlayerActivity : BaseActivity() {
             )
         }
         var dualSubCues by remember(episodeKey) { mutableStateOf<List<DualSubtitleCue>>(emptyList()) }
-        var styledAssCues by remember(episodeKey) { mutableStateOf<List<AssStyledCue>>(emptyList()) }
+        var styledAssDoc by remember(episodeKey) { mutableStateOf<AssDocument?>(null) }
         var bgAudioState by remember { mutableStateOf(backgroundAudioEnabled) }
         var customSeriesOp by remember(state.donghua?.id) { mutableStateOf<LearnedOpWindow?>(null) }
         var customSeriesEdStartMs by remember(state.donghua?.id) { mutableStateOf<Long?>(null) }
@@ -773,11 +773,11 @@ class DonghuaPlayerActivity : BaseActivity() {
                 val assDoc = AssSubtitleParser.loadFromUri(this@DonghuaPlayerActivity, uri)
                 withContext(Dispatchers.Main) {
                     if (assDoc != null && assDoc.cues.isNotEmpty()) {
-                        styledAssCues = assDoc.cues
+                        styledAssDoc = assDoc
                         subtitlesEnabled = true
                         gestureBanner = GestureToast(null, "Styled ASS Loaded (${assDoc.cues.size} lines)")
                     } else {
-                        styledAssCues = emptyList()
+                        styledAssDoc = null
                         extraSubtitles = extraSubtitles + SubtitleTrack(url = uri.toString(), lang = label)
                         subtitlesEnabled = true
                         gestureBanner = GestureToast(null, "Loaded Sub: $label")
@@ -1677,9 +1677,10 @@ class DonghuaPlayerActivity : BaseActivity() {
             }
 
             // Styled ASS/SSA Subtitle Overlay (9-point alignment + \pos(x,y) + colors + bold/italic)
-            if (subtitlesEnabled && styledAssCues.isNotEmpty()) {
+            val assDoc = styledAssDoc
+            if (subtitlesEnabled && assDoc != null && assDoc.cues.isNotEmpty()) {
                 val activeAssCues = AssSubtitleParser.resolveActiveCues(
-                    cues = styledAssCues,
+                    document = assDoc,
                     positionMs = currentPositionMs,
                     offsetMs = subtitleOffsetMs.toLong(),
                 )
