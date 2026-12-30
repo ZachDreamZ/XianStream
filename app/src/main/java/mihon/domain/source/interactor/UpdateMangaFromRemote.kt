@@ -67,7 +67,7 @@ class UpdateMangaFromRemote(
             val update = source.getMangaUpdate(
                 manga = manga.toSManga(),
                 chapters = chapters.map(Chapter::toSChapter),
-                fetchDetails = true,
+                fetchDetails = updateDetails,
                 fetchChapters = updateChapters,
             )
             val remoteManga = if (updateDetails) {
@@ -75,7 +75,13 @@ class UpdateMangaFromRemote(
             } else {
                 manga.toSManga().apply { memo = update.manga.memo }
             }
-            awaitUpdateFromSource(manga, remoteManga, manualFetch)
+            val hasMetadataToWrite = updateDetails ||
+                !manga.initialized ||
+                manga.memo != update.manga.memo ||
+                manualFetch
+            if (hasMetadataToWrite) {
+                awaitUpdateFromSource(manga, remoteManga, manualFetch)
+            }
             val newChapters = syncChaptersWithSource.await(
                 rawSourceChapters = update.chapters,
                 manga = manga,
