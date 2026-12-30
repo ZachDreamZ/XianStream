@@ -180,7 +180,12 @@ class HlsSegmentPrefetcher(
                             val bytes = if (predicate == null) {
                                 resp.body.bytes()
                             } else {
-                                readGuardedPrefetch(resp.body.byteStream(), predicate, 32 * 1024 * 1024)
+                                readGuardedPrefetch(
+                                    input = resp.body.byteStream(),
+                                    mayRead = throttledGuard(guard = predicate),
+                                    maxBytes = 32 * 1024 * 1024,
+                                    expectedBytes = resp.body.contentLength(),
+                                )
                                     ?: return@use
                             }
                             if (bytes.isNotEmpty() && mayPrefetch?.invoke() != false &&
@@ -236,7 +241,12 @@ class HlsSegmentPrefetcher(
                 if (predicate == null) {
                     resp.body.string()
                 } else {
-                    readGuardedPrefetch(resp.body.byteStream(), predicate, 2 * 1024 * 1024)?.decodeToString()
+                    readGuardedPrefetch(
+                        input = resp.body.byteStream(),
+                        mayRead = throttledGuard(guard = predicate),
+                        maxBytes = 2 * 1024 * 1024,
+                        expectedBytes = resp.body.contentLength(),
+                    )?.decodeToString()
                 }
             }
         }.getOrNull()
