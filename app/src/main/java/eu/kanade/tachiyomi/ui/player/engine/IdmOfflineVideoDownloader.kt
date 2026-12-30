@@ -124,6 +124,9 @@ class IdmOfflineVideoDownloader(
     private val _completedVersion = MutableStateFlow(0L)
     val completedVersion: StateFlow<Long> = _completedVersion.asStateFlow()
 
+    @Volatile
+    private var cachedDownloadedIds: Pair<Long, Set<Long>>? = null
+
     private val offlineRootDir: File
         get() = File(context.getExternalFilesDir(null) ?: context.filesDir, OFFLINE_DIR_NAME).apply { mkdirs() }
 
@@ -133,20 +136,17 @@ class IdmOfflineVideoDownloader(
      */
     fun getDownloadedVideo(episodeId: Long): Video? {
         val epDir = File(offlineRootDir, "ep_$episodeId")
-        if (!epDir.exists()) return null
-        val videoFile = epDir.listFiles()
-            ?.firstOrNull { OfflineDownloadHelpers.isValidDownloadedVideoFile(it) }
-            ?: return null
+        val files = epDir.listFiles() ?: return null
+        val videoFile = files.firstOrNull { OfflineDownloadHelpers.isValidDownloadedVideoFile(it) } ?: return null
 
-        val subtitles = epDir.listFiles()
-            ?.filter { it.isFile && it.extension.lowercase() in OfflineDownloadHelpers.SUBTITLE_EXTENSIONS }
-            ?.map { sub ->
+        val subtitles = files
+            .filter { it.isFile && it.extension.lowercase() in OfflineDownloadHelpers.SUBTITLE_EXTENSIONS }
+            .map { sub ->
                 SubtitleTrack(
                     url = sub.toURI().toString(),
                     lang = sub.nameWithoutExtension.substringAfterLast('.', "Sub"),
                 )
             }
-            .orEmpty()
 
         return Video(
             url = videoFile.toURI().toString(),
@@ -179,15 +179,15 @@ class IdmOfflineVideoDownloader(
         automatic: Boolean = false,
     ) {
         if (activeJobs.containsKey(episodeId)) return
-        if (isDownloaded(episodeId)) {
-            val existing = getDownloadedVideo(episodeId)
+        val existing = getDownloadedVideo(episodeId)
+        if (existing != null) {
             updateTask(
                 OfflineDownloadTask(
                     episodeId = episodeId,
                     donghuaTitle = donghuaTitle,
                     episodeName = episodeName,
                     status = OfflineDownloadStatus.COMPLETED,
-                    localFilePath = existing?.videoUrl,
+                    localFilePath = existing.videoUrl,
                 ),
             )
             return
@@ -488,7 +488,11 @@ class IdmOfflineVideoDownloader(
     }
 
     fun listDownloadedEpisodeIds(): Set<Long> {
-        return offlineRootDir.listFiles()
+        val version = _completedVersion.value
+        cachedDownloadedIds?.let { (cachedVersion, ids) ->
+            if (cachedVersion == version) return ids
+        }
+        val scanned = offlineRootDir.listFiles()
             ?.mapNotNull { dir ->
                 if (!dir.isDirectory || !dir.name.startsWith("ep_")) return@mapNotNull null
                 val epId = dir.name.removePrefix("ep_").toLongOrNull() ?: return@mapNotNull null
@@ -499,6 +503,10 @@ class IdmOfflineVideoDownloader(
             }
             ?.toSet()
             .orEmpty()
+        if (_completedVersion.value == version) {
+            cachedDownloadedIds = version to scanned
+        }
+        return scanned
     }
 
     private suspend fun downloadDirectIdmOffline(

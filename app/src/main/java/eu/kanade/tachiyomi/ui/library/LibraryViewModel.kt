@@ -22,6 +22,7 @@ import eu.kanade.presentation.manga.DownloadAction
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
+import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
@@ -513,9 +514,10 @@ class LibraryViewModel(
     private fun downloadNextChapters(amount: Int?) {
         val mangas = selectedManga
         appScope.launch {
+            val queuedDownloads = downloadManager.getQueuedDownloadsByChapterId()
             mangas.forEach { manga ->
                 val chapters = getNextChapters.await(manga.id)
-                    .filterNotQueuedOrDownloaded(manga)
+                    .filterNotQueuedOrDownloaded(manga, queuedDownloads)
                     .let { if (amount != null) it.take(amount) else it }
 
                 downloadManager.downloadChapters(manga, chapters)
@@ -526,16 +528,19 @@ class LibraryViewModel(
     private fun downloadBookmarkedChapters() {
         val mangas = selectedManga
         appScope.launch {
+            val queuedDownloads = downloadManager.getQueuedDownloadsByChapterId()
             mangas.forEach { manga ->
                 val chapters = getBookmarkedChaptersByMangaId.await(manga.id)
-                    .filterNotQueuedOrDownloaded(manga)
+                    .filterNotQueuedOrDownloaded(manga, queuedDownloads)
                 downloadManager.downloadChapters(manga, chapters)
             }
         }
     }
 
-    private fun List<Chapter>.filterNotQueuedOrDownloaded(manga: Manga): List<Chapter> {
-        val queuedDownloads = downloadManager.getQueuedDownloadsByChapterId()
+    private fun List<Chapter>.filterNotQueuedOrDownloaded(
+        manga: Manga,
+        queuedDownloads: Map<Long, Download>,
+    ): List<Chapter> {
         val downloadedChapterIds = downloadManager.getDownloadedChapterIds(this, manga)
         return fastFilterNot { it.id in queuedDownloads || it.id in downloadedChapterIds }
     }
