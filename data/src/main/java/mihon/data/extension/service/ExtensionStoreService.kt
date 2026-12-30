@@ -52,9 +52,9 @@ class ExtensionStoreService(
                     }
                     // "{..."
                     0x7B.toByte() -> try {
-                        json.decodeFromBufferedSource<NetworkLegacyExtensionRepo>(source.peek())
+                        json.decodeFromBufferedSource<NetworkExtensionStore>(source.peek())
                     } catch (_: IllegalArgumentException) {
-                        json.decodeFromBufferedSource<NetworkExtensionStore>(source)
+                        json.decodeFromBufferedSource<NetworkLegacyExtensionRepo>(source)
                     }
                     else -> protoBuf.decodeFromByteArray<NetworkExtensionStore>(source.readByteArray())
                 }
