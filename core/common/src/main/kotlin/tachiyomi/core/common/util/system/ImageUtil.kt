@@ -37,8 +37,8 @@ object ImageUtil {
     fun isImage(name: String?, openStream: (() -> InputStream)? = null): Boolean {
         if (name == null) return false
 
-        val extension = name.substringAfterLast('.')
-        return ImageType.entries.any { it.extension == extension } || openStream?.let { findImageType(it) } != null
+        val extension = name.substringAfterLast('.').lowercase(Locale.ROOT)
+        return extension in IMAGE_EXTENSIONS || openStream?.let { findImageType(it) } != null
     }
 
     fun findImageType(openStream: () -> InputStream): ImageType? {
@@ -66,7 +66,7 @@ object ImageUtil {
     }
 
     fun getExtensionFromMimeType(mime: String?, openStream: () -> InputStream): String {
-        val type = mime?.let { ImageType.entries.find { it.mime == mime } } ?: findImageType(openStream)
+        val type = mime?.let { MIME_TO_TYPE[it] } ?: findImageType(openStream)
         return type?.extension ?: "jpg"
     }
 
@@ -99,6 +99,9 @@ object ImageUtil {
         JP2("image/jp2", "jp2"),
         JPX("image/jpx", "jpx"),
     }
+
+    private val IMAGE_EXTENSIONS: Set<String> = ImageType.entries.mapTo(HashSet()) { it.extension }
+    private val MIME_TO_TYPE: Map<String, ImageType> = ImageType.entries.associateBy { it.mime }
 
     /**
      * Check whether the image is wide (which we consider a double-page spread).
