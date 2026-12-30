@@ -21,8 +21,11 @@ import okhttp3.CacheControl
 import okhttp3.Call
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody
+import okio.Buffer
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
+import okio.Sink
 import okio.Source
 import okio.buffer
 import okio.sink
@@ -54,6 +57,7 @@ class MangaCoverFetcher(
     private val getSource: suspend () -> HttpSource?,
     private val callFactoryLazy: Lazy<Call.Factory>,
     private val imageLoader: ImageLoader,
+    private val openCoverSink: (File) -> Sink = { it.sink() },
 ) : Fetcher {
 
     private val diskCacheKey: String
@@ -134,18 +138,26 @@ class MangaCoverFetcher(
             }
 
             // Fetch from network
-            val response = executeNetworkRequest()
-            val responseBody = checkNotNull(response.body) { "Null response source" }
+            var response = executeNetworkRequest()
             try {
                 // Read from cover cache after library manga cover updated
-                val responseCoverCache = writeResponseToCoverCache(response, libraryCoverCacheFile)
+                val responseCoverCache = try {
+                    writeResponseToCoverCache(response.body, libraryCoverCacheFile)
+                } catch (_: ConsumedCacheWriteFailure) {
+                    // The original stream is incomplete. Retry the GET once without touching storage.
+                    response.close()
+                    response = executeNetworkRequest()
+                    return networkResult(response)
+                }
                 if (responseCoverCache != null) {
+                    response.close()
                     return fileLoader(responseCoverCache)
                 }
 
                 // Read from disk cache
                 snapshot = writeToDiskCache(response)
                 if (snapshot != null) {
+                    response.close()
                     return SourceFetchResult(
                         source = snapshot.toImageSource(),
                         mimeType = "image/*",
@@ -154,13 +166,9 @@ class MangaCoverFetcher(
                 }
 
                 // Read from response if cache is unused or unusable
-                return SourceFetchResult(
-                    source = ImageSource(source = responseBody.source(), fileSystem = FileSystem.SYSTEM),
-                    mimeType = "image/*",
-                    dataSource = if (response.cacheResponse != null) DataSource.DISK else DataSource.NETWORK,
-                )
+                return networkResult(response)
             } catch (e: Exception) {
-                responseBody.close()
+                response.close()
                 throw e
             }
         } catch (e: Exception) {
@@ -168,6 +176,12 @@ class MangaCoverFetcher(
             throw e
         }
     }
+
+    private fun networkResult(response: Response) = SourceFetchResult(
+        source = ImageSource(source = response.body.source(), fileSystem = FileSystem.SYSTEM),
+        mimeType = "image/*",
+        dataSource = if (response.cacheResponse != null) DataSource.DISK else DataSource.NETWORK,
+    )
 
     private suspend fun executeNetworkRequest(): Response {
         val source = getSource()
@@ -220,15 +234,34 @@ class MangaCoverFetcher(
         }
     }
 
-    private fun writeResponseToCoverCache(response: Response, cacheFile: File?): File? {
+    private class ConsumedCacheWriteFailure(cause: IOException) : IOException(cause)
+
+    private fun writeResponseToCoverCache(responseBody: ResponseBody, cacheFile: File?): File? {
         if (cacheFile == null || !options.diskCachePolicy.writeEnabled) return null
-        return try {
-            response.peekBody(Long.MAX_VALUE).source().use { input ->
-                writeSourceToCoverCache(input, cacheFile)
+        val input = responseBody.source()
+        var consumed = false
+        var readFailed = false
+        val trackedInput = object : Source {
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                return try {
+                    input.read(sink, byteCount).also { if (it > 0) consumed = true }
+                } catch (e: Exception) {
+                    readFailed = true
+                    throw e
+                }
             }
+
+            override fun timeout() = input.timeout()
+
+            override fun close() = input.close()
+        }
+        return try {
+            writeSourceToCoverCache(trackedInput, cacheFile)
             cacheFile.takeIf { it.exists() }
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to write response data to cover cache ${cacheFile.name}" }
+            if (readFailed || e !is IOException) throw e
+            if (consumed) throw ConsumedCacheWriteFailure(e)
             null
         }
     }
@@ -237,7 +270,7 @@ class MangaCoverFetcher(
         cacheFile.parentFile?.mkdirs()
         cacheFile.delete()
         try {
-            cacheFile.sink().buffer().use { output ->
+            openCoverSink(cacheFile).buffer().use { output ->
                 output.writeAll(input)
             }
         } catch (e: Exception) {
