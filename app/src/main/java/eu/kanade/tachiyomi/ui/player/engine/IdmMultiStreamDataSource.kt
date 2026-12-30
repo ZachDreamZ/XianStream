@@ -312,7 +312,7 @@ class IdmMultiStreamDataSource(
             }
         }
 
-        try {
+        return try {
             synchronized(signal) {
                 while (true) {
                     val primaryReady = primarySlot.hasBytesOrComplete(offsetInChunk)
