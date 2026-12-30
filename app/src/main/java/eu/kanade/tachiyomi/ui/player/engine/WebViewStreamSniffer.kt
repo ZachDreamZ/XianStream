@@ -9,6 +9,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import eu.kanade.tachiyomi.source.model.Video
+import eu.kanade.tachiyomi.util.system.WebViewUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -228,6 +229,7 @@ object WebViewStreamSniffer {
                     }
 
                     try {
+                        WebViewUtil.markWebViewInitialized()
                         val wv = WebView(context.applicationContext)
                         webView = wv
                         wv.settings.apply {

@@ -18,6 +18,17 @@ import kotlin.coroutines.resume
 
 object WebViewUtil {
     private const val CHROME_PACKAGE = "com.android.chrome"
+
+    /**
+     * Chromium only calls back into the app's package name once a WebView or its provider has been touched.
+     */
+    @Volatile
+    var isWebViewInitialized: Boolean = false
+        private set
+
+    fun markWebViewInitialized() {
+        isWebViewInitialized = true
+    }
     private const val YOUTUBE_FOR_TV_PACKAGE = "com.google.android.youtube.tv"
     private const val SYSTEM_SETTINGS_PACKAGE = "com.android.settings"
 
@@ -48,6 +59,7 @@ object WebViewUtil {
      *   Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Mobile Safari/537.3
      */
     fun getInferredUserAgent(context: Context): String {
+        isWebViewInitialized = true
         return WebView(context)
             .getDefaultUserAgentString()
             .replace("; Android .*?\\)".toRegex(), "; Android 10; K)")
@@ -63,6 +75,7 @@ object WebViewUtil {
     }
 
     fun supportsWebView(context: Context): Boolean {
+        isWebViewInitialized = true
         try {
             // May throw android.webkit.WebViewFactory$MissingWebViewPackageException if WebView
             // is not installed
@@ -99,6 +112,7 @@ suspend fun WebView.getHtml(): String = suspendCancellableCoroutine {
 
 @SuppressLint("SetJavaScriptEnabled")
 fun WebView.setDefaultSettings() {
+    WebViewUtil.markWebViewInitialized()
     with(settings) {
         javaScriptEnabled = true
         domStorageEnabled = true

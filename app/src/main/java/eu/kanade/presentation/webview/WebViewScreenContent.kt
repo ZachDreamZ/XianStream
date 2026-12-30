@@ -45,6 +45,7 @@ import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.components.WarningBanner
 import eu.kanade.tachiyomi.BuildConfig
+import eu.kanade.tachiyomi.util.system.WebViewUtil
 import eu.kanade.tachiyomi.util.system.getHtml
 import eu.kanade.tachiyomi.util.system.setDefaultSettings
 import eu.kanade.tachiyomi.util.system.setUserAgent
@@ -384,6 +385,9 @@ fun WebViewScreenContent(
                 client = webClient,
                 chromeClient = webChromeClient,
                 factory = { context ->
+                    if (currentWindow.webView == null) {
+                        WebViewUtil.markWebViewInitialized()
+                    }
                     currentWindow.webView
                         ?: WebView(context).also { webView ->
                             currentWindow.webView = webView
