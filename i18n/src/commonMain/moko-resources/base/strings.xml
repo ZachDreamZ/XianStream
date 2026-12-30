@@ -323,8 +323,8 @@
     <string name="pref_chapter_swipe_end">Episode on swipe to right</string>
     <!-- This should be to the right for RTL locales -->
     <string name="pref_chapter_swipe_start">Episode on swipe to left</string>
-    <string name="pref_mark_duplicate_read_chapter_read">Mark duplicate watched episode as read</string>
-    <string name="pref_mark_duplicate_read_chapter_read_existing">After watching a episode</string>
+    <string name="pref_mark_duplicate_read_chapter_read">Mark duplicate watched episode as watched</string>
+    <string name="pref_mark_duplicate_read_chapter_read_existing">After watching an episode</string>
     <string name="pref_mark_duplicate_read_chapter_read_new">After fetching new episode</string>
 
     <string name="pref_hide_missing_chapter_indicators">Hide missing episode indicators</string>
@@ -415,7 +415,7 @@
     <string name="pref_cutout_short">Show content in cutout area</string>
     <string name="pref_page_transitions">Animate page transitions</string>
     <string name="pref_load_ahead_only_over_wifi">Load ahead only on Wi-Fi</string>
-    <string name="pref_load_ahead_only_over_wifi_summary">Saves mobile data by loading only the pages near the one you\'re watching</string>
+    <string name="pref_load_ahead_only_over_wifi_summary">Saves mobile data by loading only near the episode you\'re watching</string>
     <string name="pref_flash_page">Flash on page change</string>
     <string name="pref_flash_page_summ">Reduces ghosting on e-ink displays</string>
     <string name="pref_flash_duration">Flash duration</string>
@@ -590,8 +590,8 @@
     <string name="download_ahead_info">Only works if the current episode + the next one are already downloaded.</string>
     <string name="save_chapter_as_cbz">Save as CBZ archive</string>
     <string name="pref_download_concurrent_sources">Concurrent source downloads</string>
-    <string name="pref_download_concurrent_pages">Concurrent page downloads</string>
-    <string name="pref_download_concurrent_pages_summary">Pages downloaded simultaneously per source</string>
+    <string name="pref_download_concurrent_pages">Concurrent stream downloads</string>
+    <string name="pref_download_concurrent_pages_summary">Streams downloaded simultaneously per source</string>
 
     <!-- Tracking section -->
     <string name="tracking_guide">Tracking guide</string>
@@ -631,7 +631,7 @@
     <string name="app_settings">App settings</string>
     <string name="source_settings">Source settings</string>
     <string name="private_settings">Include sensitive settings (e.g., tracker login tokens)</string>
-    <string name="non_library_settings">All read entries</string>
+    <string name="non_library_settings">All watched entries</string>
     <string name="creating_backup">Creating backup</string>
     <string name="creating_backup_error">Backup failed</string>
     <string name="missing_storage_permission">Storage permissions not granted</string>
@@ -764,12 +764,12 @@
     <!-- Manga info -->
     <string name="ongoing">Ongoing</string>
     <string name="unknown">Unknown</string>
-    <string name="unknown_author">Unknown author</string>
-    <string name="author">Author</string>
-    <string name="artist">Artist</string>
+    <string name="unknown_author">Unknown studio</string>
+    <string name="author">Studio</string>
+    <string name="artist">Creator</string>
     <!-- reserved for #6163 -->
     <string name="licensed">Licensed</string>
-    <string name="publishing_finished">Publishing finished</string>
+    <string name="publishing_finished">Airing finished</string>
     <string name="cancelled">Cancelled</string>
     <string name="on_hiatus">On hiatus</string>
     <string name="add_to_library">Add to library</string>
@@ -865,7 +865,7 @@
     <!-- missing undo feature after Compose rewrite #7454 -->
 
     <!-- Dialog option with checkbox view -->
-    <string name="dialog_with_checkbox_remove_description">This will remove the read date of this episode. Are you sure?</string>
+    <string name="dialog_with_checkbox_remove_description">This will remove the watch date of this episode. Are you sure?</string>
     <string name="dialog_with_checkbox_reset">Reset all episodes for this entry</string>
 
     <!-- Image notifier -->
@@ -877,7 +877,7 @@
     <string name="set_as_cover">Set as cover</string>
     <string name="cover_updated">Cover updated</string>
     <string name="share_page_info">%1$s: %2$s, page %3$d</string>
-    <string name="chapter_progress">Page: %1$d</string>
+    <string name="chapter_progress">Progress: %1$ds</string>
     <string name="no_next_chapter">Next episode not found</string>
     <string name="decode_image_error">The image couldn\'t be loaded</string>
     <string name="confirm_set_image_as_cover">Use this image as cover art?</string>
@@ -889,9 +889,9 @@
     <string name="transition_previous">Previous:</string>
     <string name="transition_no_next">There\'s no next episode</string>
     <string name="transition_no_previous">There\'s no previous episode</string>
-    <string name="transition_pages_loading">Loading pages…</string>
-    <string name="transition_pages_error">Failed to load pages: %1$s</string>
-    <string name="page_list_empty_error">No pages found</string>
+    <string name="transition_pages_loading">Loading streams…</string>
+    <string name="transition_pages_error">Failed to load streams: %1$s</string>
+    <string name="page_list_empty_error">No video streams found</string>
     <string name="download_cbz_create_error">Couldn't create the CBZ file</string>
     <string name="loader_not_implemented_error">Source not found</string>
 
@@ -912,7 +912,7 @@
     <string name="pref_filter_upcoming_categories_details">Titles in excluded categories are not shown, even if they are also in any of the included categories.</string>
 
     <!-- History -->
-    <string name="recent_manga_time">Ch. %1$s - %2$s</string>
+    <string name="recent_manga_time">Ep. %1$s - %2$s</string>
     <string name="pref_clear_history">Clear history</string>
     <string name="clear_history_completed">History deleted</string>
     <string name="clear_history_confirmation">Are you sure? All history will be lost.</string>
@@ -971,7 +971,7 @@
     <string name="library_errors_help">For help on how to fix library update errors, see %1$s</string>
     <string name="skipped_reason_completed">Skipped because series is complete</string>
     <string name="skipped_reason_not_caught_up">Skipped because there are unwatched episodes</string>
-    <string name="skipped_reason_not_started">Skipped because no episodes are read</string>
+    <string name="skipped_reason_not_started">Skipped because no episodes are watched</string>
     <string name="skipped_reason_not_always_update">Skipped because series does not require updates</string>
     <string name="skipped_reason_not_in_release_period">Skipped because no release was expected today</string>
 
@@ -997,7 +997,7 @@
     <!-- Information Text -->
     <string name="information_no_downloads">No downloads</string>
     <string name="information_no_recent">No recent updates</string>
-    <string name="information_no_recent_manga">Nothing read recently</string>
+    <string name="information_no_recent_manga">Nothing watched recently</string>
     <string name="information_empty_library">Your library is empty</string>
     <string name="information_no_manga_category">Category is empty</string>
     <string name="information_no_entries_found">No entries found in this category</string>

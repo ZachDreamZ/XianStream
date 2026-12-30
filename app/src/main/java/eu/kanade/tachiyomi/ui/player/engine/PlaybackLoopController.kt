@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.player.engine
 
+import java.util.Locale
 import kotlin.math.roundToLong
 
 /**
@@ -92,6 +93,6 @@ object PlaybackLoopController {
         val totalSec = (ms / 1000L).coerceAtLeast(0L)
         val min = totalSec / 60L
         val sec = totalSec % 60L
-        return "%d:%02d".format(min, sec)
+        return String.format(Locale.US, "%d:%02d", min, sec)
     }
 }

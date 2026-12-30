@@ -72,7 +72,7 @@ class MyAnimeListApi(
 
     suspend fun search(query: String): List<TrackSearch> {
         return withContext(Dispatchers.IO) {
-            val url = "$BASE_API_URL/manga".toUri().buildUpon()
+            val url = "$BASE_API_URL/anime".toUri().buildUpon()
                 // MAL API throws a 400 when the query is over 64 characters...
                 .appendQueryParameter("q", query.take(64))
                 .appendQueryParameter("nsfw", "true")
@@ -91,7 +91,7 @@ class MyAnimeListApi(
 
     suspend fun getMangaDetails(id: Int): TrackSearch {
         return withContext(Dispatchers.IO) {
-            val url = "$BASE_API_URL/manga".toUri().buildUpon()
+            val url = "$BASE_API_URL/anime".toUri().buildUpon()
                 .appendPath(id.toString())
                 .appendQueryParameter("fields", SEARCH_FIELDS)
                 .build()
@@ -107,10 +107,10 @@ class MyAnimeListApi(
     suspend fun updateItem(track: Track): Track {
         return withContext(Dispatchers.IO) {
             val formBodyBuilder = FormBody.Builder()
-                .add("status", track.toMyAnimeListStatus() ?: "reading")
-                .add("is_rereading", (track.status == MyAnimeList.REREADING).toString())
+                .add("status", track.toMyAnimeListStatus() ?: "watching")
+                .add("is_rewatching", (track.status == MyAnimeList.REREADING).toString())
                 .add("score", track.score.toString())
-                .add("num_chapters_read", track.last_chapter_read.toInt().toString())
+                .add("num_watched_episodes", track.last_chapter_read.toInt().toString())
             convertToIsoDate(track.started_reading_date)?.let {
                 formBodyBuilder.add("start_date", it)
             }
@@ -156,16 +156,16 @@ class MyAnimeListApi(
 
     suspend fun findListItem(track: Track): Track? {
         return withContext(Dispatchers.IO) {
-            val uri = "$BASE_API_URL/manga".toUri().buildUpon()
+            val uri = "$BASE_API_URL/anime".toUri().buildUpon()
                 .appendPath(track.remote_id.toString())
-                .appendQueryParameter("fields", "num_chapters,my_list_status{start_date,finish_date}")
+                .appendQueryParameter("fields", "num_episodes,my_list_status{start_date,finish_date}")
                 .build()
             with(json) {
                 authClient.newCall(GET(uri.toString()))
                     .awaitSuccess()
                     .parseAs<MALListItem>()
                     .let { item ->
-                        track.total_chapters = item.numChapters
+                        track.total_chapters = item.numEpisodes
                         item.myListStatus?.let { parseMangaItem(it, track) }
                     }
             }
@@ -191,7 +191,7 @@ class MyAnimeListApi(
 
     private suspend fun getListPage(offset: Int): MALSearchResult {
         return withContext(Dispatchers.IO) {
-            val urlBuilder = "$BASE_API_URL/users/@me/mangalist".toUri().buildUpon()
+            val urlBuilder = "$BASE_API_URL/users/@me/animelist".toUri().buildUpon()
                 .appendQueryParameter("fields", SEARCH_FIELDS)
                 .appendQueryParameter("limit", LIST_PAGINATION_AMOUNT.toString())
             if (offset > 0) {
@@ -212,9 +212,9 @@ class MyAnimeListApi(
 
     private fun parseMangaItem(listStatus: MALListItemStatus, track: Track): Track {
         return track.apply {
-            val isRereading = listStatus.isRereading
+            val isRereading = listStatus.isRewatching
             status = if (isRereading) MyAnimeList.REREADING else getStatus(listStatus.status)
-            last_chapter_read = listStatus.numChaptersRead
+            last_chapter_read = listStatus.numEpisodesWatched
             score = listStatus.score.toDouble()
             listStatus.startDate?.let { started_reading_date = parseDate(it) }
             listStatus.finishDate?.let { finished_reading_date = parseDate(it) }
@@ -226,20 +226,22 @@ class MyAnimeListApi(
             remote_id = searchItem.id
             title = searchItem.title
             summary = searchItem.synopsis
-            total_chapters = searchItem.numChapters
+            total_chapters = searchItem.numEpisodes
             score = searchItem.mean
             cover_url = (searchItem.covers?.large ?: searchItem.covers?.medium).orEmpty()
-            tracking_url = "https://myanimelist.net/manga/$remote_id"
+            tracking_url = "https://myanimelist.net/anime/$remote_id"
             publishing_status = searchItem.status.replace("_", " ")
             publishing_type = searchItem.mediaType.replace("_", " ")
             start_date = searchItem.startDate ?: ""
+            val studioNames = searchItem.studios.mapNotNull { it.name.takeIf(String::isNotBlank) }
             artists = searchItem.authors
                 .filter { authorNode -> authorNode.role == "Art" }
                 .mapNotNull { authorNode -> authorNode.node.getFullName() }
-            authors = searchItem.authors
-                // count all with "Story" or "Story & Art" as authors, like is done for library entries
-                .filter { authorNode -> authorNode.role.contains("Story") }
-                .mapNotNull { authorNode -> authorNode.node.getFullName() }
+            authors = studioNames.ifEmpty {
+                searchItem.authors
+                    .filter { authorNode -> authorNode.role.contains("Story") }
+                    .mapNotNull { authorNode -> authorNode.node.getFullName() }
+            }
         }
     }
 
@@ -272,7 +274,7 @@ class MyAnimeListApi(
         private const val BASE_API_URL = "https://api.myanimelist.net/v2"
 
         private const val SEARCH_FIELDS =
-            "id,title,synopsis,num_chapters,mean,main_picture,status,media_type,start_date,authors{first_name,last_name}"
+            "id,title,synopsis,num_episodes,mean,main_picture,status,media_type,start_date,studios{id,name}"
 
         private const val LIST_PAGINATION_AMOUNT = 250
 
@@ -284,7 +286,7 @@ class MyAnimeListApi(
             .appendQueryParameter("response_type", "code")
             .build()
 
-        fun mangaUrl(id: Long): Uri = "$BASE_API_URL/manga".toUri().buildUpon()
+        fun mangaUrl(id: Long): Uri = "$BASE_API_URL/anime".toUri().buildUpon()
             .appendPath(id.toString())
             .appendPath("my_list_status")
             .build()

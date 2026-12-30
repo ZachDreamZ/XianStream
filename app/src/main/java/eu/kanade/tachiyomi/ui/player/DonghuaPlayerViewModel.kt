@@ -20,12 +20,22 @@ import eu.kanade.tachiyomi.source.VideoSource
 import eu.kanade.tachiyomi.source.model.SubtitleTrack
 import eu.kanade.tachiyomi.source.model.Video
 import eu.kanade.tachiyomi.source.online.HttpSource
+import eu.kanade.tachiyomi.ui.player.engine.AniSkipClient
 import eu.kanade.tachiyomi.ui.player.engine.ConnectionPreWarmer
+import eu.kanade.tachiyomi.ui.player.engine.CrossExtensionMirrorResolver
 import eu.kanade.tachiyomi.ui.player.engine.IdmOfflineVideoDownloader
+import eu.kanade.tachiyomi.ui.player.engine.LearnedOpWindow
+import eu.kanade.tachiyomi.ui.player.engine.OfflineTransferGuard
 import eu.kanade.tachiyomi.ui.player.engine.VideoCacheManager
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationPreferences
 import eu.kanade.tachiyomi.ui.player.engine.WatchProgressTracker
+import eu.kanade.tachiyomi.ui.player.engine.WatchStatsStore
+import eu.kanade.tachiyomi.ui.player.engine.WebViewStreamSniffer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -45,6 +55,7 @@ import tachiyomi.domain.history.model.HistoryUpdate
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
+import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.source.local.LocalSource
 import tachiyomi.source.local.io.Format
 import tachiyomi.source.local.io.VideoFile
@@ -60,8 +71,10 @@ class DonghuaPlayerViewModel(
     private val updateChapter: UpdateChapter,
     private val upsertHistory: UpsertHistory,
     private val trackChapter: TrackChapter,
+    private val getTracks: GetTracks,
     private val videoCacheManager: VideoCacheManager,
     private val offlineDownloader: IdmOfflineVideoDownloader,
+    private val transferGuard: OfflineTransferGuard,
     private val connectionPreWarmer: ConnectionPreWarmer,
     private val videoPrefs: VideoOptimizationPreferences,
 ) : ViewModel() {
@@ -91,15 +104,29 @@ class DonghuaPlayerViewModel(
     private var sessionStartMs: Long = System.currentTimeMillis()
     private var prebufferedNextEpisodeId: Long? = null
     private val syncedEpisodeIds = mutableSetOf<Long>()
+    private val autoQueuedEpisodeIds = mutableSetOf<Long>()
+    private val crossExtensionAttemptedIds = mutableSetOf<Long>()
+    private var loadEpisodeJob: Job? = null
+    private var crossExtensionJob: Job? = null
 
     init {
-        loadInitial()
+        loadByIds(mangaId, initialChapterId)
     }
 
-    private fun loadInitial() {
-        viewModelScope.launch {
+    fun loadByIds(targetMangaId: Long, targetChapterId: Long) {
+        if (targetMangaId <= 0L) return
+        val currentState = _state.value
+        if (currentState.donghua?.id == targetMangaId &&
+            targetChapterId > 0L &&
+            currentState.currentEpisode?.id == targetChapterId &&
+            currentState.videos.isNotEmpty()
+        ) {
+            return
+        }
+        loadEpisodeJob?.cancel()
+        loadEpisodeJob = viewModelScope.launch {
             _state.update { it.copy(isLoading = true, errorMessage = null) }
-            val donghua = withContext(Dispatchers.IO) { getManga.await(mangaId) }
+            val donghua = withContext(Dispatchers.IO) { getManga.await(targetMangaId) }
             if (donghua == null) {
                 _state.update { it.copy(isLoading = false, errorMessage = "Donghua entry not found.") }
                 return@launch
@@ -112,7 +139,7 @@ class DonghuaPlayerViewModel(
             }
             episodeList = chapters
 
-            val targetEpisode = chapters.firstOrNull { it.id == initialChapterId }
+            val targetEpisode = chapters.firstOrNull { it.id == targetChapterId }
                 ?: chapters.firstOrNull { !it.read }
                 ?: chapters.firstOrNull()
 
@@ -138,14 +165,17 @@ class DonghuaPlayerViewModel(
         val currentIndex = episodeList.indexOfFirst { it.id == current.id }
         val nextEpisode = episodeList.getOrNull(currentIndex + offset) ?: return
         if (nextEpisode.mangaId != donghua.id) return
-        viewModelScope.launch {
+        loadEpisodeJob?.cancel()
+        loadEpisodeJob = viewModelScope.launch {
             loadEpisode(donghua, nextEpisode)
         }
     }
 
     fun playEpisode(episode: Chapter) {
         val donghua = _state.value.donghua ?: return
-        viewModelScope.launch {
+        if (episode.mangaId != donghua.id) return
+        loadEpisodeJob?.cancel()
+        loadEpisodeJob = viewModelScope.launch {
             loadEpisode(donghua, episode)
         }
     }
@@ -154,11 +184,14 @@ class DonghuaPlayerViewModel(
         val donghua = _state.value.donghua ?: return
         val episode = _state.value.currentEpisode ?: return
         val activeVideo = _state.value.activeVideo ?: return
+        val activeKey = activeVideo.videoUrl ?: activeVideo.url
+        val fallbacks = _state.value.videos.filter { (it.videoUrl ?: it.url) != activeKey }
         offlineDownloader.startDownload(
             episodeId = episode.id,
             donghuaTitle = donghua.title,
             episodeName = episode.name,
             video = activeVideo,
+            fallbackVideos = fallbacks,
         )
     }
 
@@ -168,6 +201,78 @@ class DonghuaPlayerViewModel(
     }
 
     fun isEpisodeDownloaded(episodeId: Long): Boolean = offlineDownloader.isDownloaded(episodeId)
+
+    fun getTotalOfflineStorageBytes(): Long = offlineDownloader.getTotalOfflineStorageBytes()
+
+    fun queueNextEpisodesOffline(count: Int, automatic: Boolean = false) {
+        if (count <= 0) return
+        val current = _state.value.currentEpisode ?: return
+        val donghua = _state.value.donghua ?: return
+        val currentIndex = episodeList.indexOfFirst { it.id == current.id }
+        if (currentIndex < 0) return
+        val candidates = episodeList
+            .drop(currentIndex + 1)
+            .filter { it.mangaId == donghua.id && !it.read && !offlineDownloader.isDownloaded(it.id) }
+            .take(count)
+        if (candidates.isEmpty()) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            for (ep in candidates) {
+                transferGuard.networkBlock(automatic)?.let { reason ->
+                    _state.update { it.copy(fallbackBannerMessage = reason.message) }
+                    return@launch
+                }
+                val vids = connectionPreWarmer.getCachedVideos(ep.id)
+                    ?: resolveVideosForEpisode(donghua, ep).also {
+                        connectionPreWarmer.putCachedVideos(ep.id, it)
+                    }
+                vids.firstOrNull()?.let { video ->
+                    offlineDownloader.startDownload(
+                        episodeId = ep.id,
+                        donghuaTitle = donghua.title,
+                        episodeName = ep.name,
+                        video = video,
+                        fallbackVideos = vids.drop(1),
+                        automatic = automatic,
+                    )
+                }
+            }
+        }
+    }
+
+    fun onGaplessTransitionToNext(): Boolean {
+        val nextEp = _state.value.preloadedNextEpisode ?: return false
+        val nextVid = _state.value.preloadedNextVideo ?: return false
+        val donghua = _state.value.donghua ?: return false
+        if (nextEp.mangaId != donghua.id) return false
+        val idx = episodeList.indexOfFirst { it.id == nextEp.id }
+        val restoredVideos = _state.value.preloadedNextVideos.ifEmpty { listOf(nextVid) }
+        val selectedIdx = restoredVideos.indexOfFirst {
+            (it.videoUrl ?: it.url) == (nextVid.videoUrl ?: nextVid.url)
+        }.coerceAtLeast(0)
+        sessionStartMs = System.currentTimeMillis()
+        prebufferedNextEpisodeId = null
+        _state.update {
+            it.copy(
+                isLoading = false,
+                errorMessage = null,
+                currentEpisode = nextEp,
+                videos = restoredVideos,
+                selectedVideoIndex = selectedIdx,
+                resumePositionMs = 0L,
+                hasPreviousEpisode = idx > 0,
+                hasNextEpisode = idx >= 0 && idx < episodeList.lastIndex,
+                isPlayingOffline = offlineDownloader.isDownloaded(nextEp.id),
+                preloadedNextEpisode = null,
+                preloadedNextVideo = null,
+                preloadedNextVideos = emptyList(),
+                aniSkipOpWindow = null,
+                aniSkipEdStartMs = null,
+            )
+        }
+        _state.value.donghua?.id?.let { fetchAniSkipForEpisode(it, nextEp) }
+        return true
+    }
 
     /**
      * Triggered when playback crosses 75% of the current episode.
@@ -179,25 +284,188 @@ class DonghuaPlayerViewModel(
         val currentIndex = episodeList.indexOfFirst { it.id == current.id }
         val nextEpisode = episodeList.getOrNull(currentIndex + 1) ?: return
         if (prebufferedNextEpisodeId == nextEpisode.id) return
-        if (offlineDownloader.isDownloaded(nextEpisode.id)) return
         prebufferedNextEpisodeId = nextEpisode.id
 
         viewModelScope.launch(Dispatchers.IO) {
-            val nextVideos = connectionPreWarmer.getCachedVideos(nextEpisode.id)
-                ?: resolveVideosForEpisode(donghua, nextEpisode).also {
-                    connectionPreWarmer.putCachedVideos(nextEpisode.id, it)
+            val offlineNext = offlineDownloader.getDownloadedVideo(nextEpisode.id)
+            if (offlineNext == null && transferGuard.networkBlock(automatic = true) != null) {
+                prebufferedNextEpisodeId = null
+                return@launch
+            }
+            val resolvedList = if (offlineNext != null) {
+                listOf(offlineNext)
+            } else {
+                connectionPreWarmer.getCachedVideos(nextEpisode.id)
+                    ?: resolveVideosForEpisode(donghua, nextEpisode).also {
+                        connectionPreWarmer.putCachedVideos(nextEpisode.id, it)
+                    }
+            }
+            val nextVideo = resolvedList.firstOrNull()
+            if (nextVideo != null) {
+                if (offlineNext == null && videoPrefs.nextEpisodePrebuffer.get()) {
+                    videoCacheManager.prebufferNextEpisode(nextVideo, prebufferBytes = 24L * 1024L * 1024L)
                 }
-            nextVideos.firstOrNull()?.let { video ->
-                videoCacheManager.prebufferNextEpisode(video, prebufferBytes = 24L * 1024L * 1024L)
+                _state.update { st ->
+                    if (st.currentEpisode?.id == current.id) {
+                        st.copy(
+                            preloadedNextEpisode = nextEpisode,
+                            preloadedNextVideo = nextVideo,
+                            preloadedNextVideos = resolvedList,
+                        )
+                    } else {
+                        st
+                    }
+                }
             }
         }
     }
 
-    fun selectVideoQuality(index: Int) {
+    fun selectVideoQuality(index: Int, preservePositionMs: Long = -1L) {
         val videos = _state.value.videos
         if (index in videos.indices) {
-            _state.update { it.copy(selectedVideoIndex = index) }
+            val chosen = videos[index]
+            if (WebViewStreamSniffer.isLikelyEmbedOrPageUrl(chosen)) {
+                sniffAndSelectEmbedVideo(index, preservePositionMs)
+                return
+            }
+            _state.update {
+                it.copy(
+                    selectedVideoIndex = index,
+                    resumePositionMs = if (preservePositionMs >= 0L) preservePositionMs else it.resumePositionMs,
+                )
+            }
         }
+    }
+
+    fun sniffAndSelectEmbedVideo(
+        index: Int,
+        preservePositionMs: Long = -1L,
+        onSniffResult: ((Boolean, String) -> Unit)? = null,
+    ) {
+        val snapshot = _state.value
+        val candidate = snapshot.videos.getOrNull(index) ?: return
+        val episodeId = snapshot.currentEpisode?.id
+        viewModelScope.launch(Dispatchers.IO) {
+            val sniffed = WebViewStreamSniffer.resolveEmbedVideo(context, candidate)
+            if (sniffed != null) {
+                _state.update { st ->
+                    if (st.currentEpisode?.id != episodeId) return@update st
+                    val updated = st.videos.toMutableList()
+                    if (index in updated.indices) {
+                        updated[index] = sniffed
+                    }
+                    st.copy(
+                        videos = updated,
+                        selectedVideoIndex = index,
+                        resumePositionMs = if (preservePositionMs >= 0L) preservePositionMs else st.resumePositionMs,
+                        fallbackBannerMessage = "Sniffed ${sniffed.quality}",
+                    )
+                }
+                withContext(Dispatchers.Main) {
+                    onSniffResult?.invoke(true, sniffed.quality)
+                }
+            } else {
+                _state.update { st ->
+                    if (st.currentEpisode?.id != episodeId) return@update st
+                    st.copy(
+                        selectedVideoIndex = index,
+                        resumePositionMs = if (preservePositionMs >= 0L) preservePositionMs else st.resumePositionMs,
+                    )
+                }
+                withContext(Dispatchers.Main) {
+                    onSniffResult?.invoke(false, candidate.quality)
+                }
+            }
+        }
+    }
+
+    fun tryCrossExtensionFallback(
+        preservePositionMs: Long = -1L,
+        forceRetry: Boolean = false,
+        onResult: ((Boolean, String) -> Unit)? = null,
+    ) {
+        if (crossExtensionJob?.isActive == true) {
+            onResult?.invoke(false, "Already searching other extensions...")
+            return
+        }
+        val snapshot = _state.value
+        val donghua = snapshot.donghua ?: return
+        val episode = snapshot.currentEpisode ?: return
+        if (!forceRetry && !crossExtensionAttemptedIds.add(episode.id)) {
+            onResult?.invoke(false, "Already searched other extensions")
+            return
+        }
+        val previousError = snapshot.errorMessage
+        if (forceRetry) {
+            _state.update { it.copy(isLoading = true, errorMessage = null) }
+        }
+        crossExtensionJob = viewModelScope.launch(Dispatchers.IO) {
+            val matches = CrossExtensionMirrorResolver.findFallbackMirrors(
+                sourceManager = sourceManager,
+                currentSourceId = donghua.source,
+                donghuaTitle = donghua.title,
+                episodeName = episode.name,
+                episodeNumber = episode.chapterNumber.toFloat(),
+            )
+            val fallbackVideos = matches.flatMap { it.videos }.map { vid ->
+                if (WebViewStreamSniffer.isLikelyEmbedOrPageUrl(vid)) {
+                    WebViewStreamSniffer.resolveEmbedVideo(context, vid) ?: vid
+                } else {
+                    vid
+                }
+            }
+            if (fallbackVideos.isNotEmpty()) {
+                val firstSource = matches.first().sourceName
+                var addedCount = 0
+                _state.update { st ->
+                    if (st.currentEpisode?.id != episode.id) return@update st
+                    val existingKeys = st.videos.map { it.videoUrl ?: it.url }.toSet()
+                    val fresh = fallbackVideos.filter { (it.videoUrl ?: it.url) !in existingKeys }
+                    addedCount = fresh.size
+                    if (fresh.isEmpty()) {
+                        return@update if (forceRetry) {
+                            st.copy(isLoading = false, errorMessage = previousError)
+                        } else {
+                            st
+                        }
+                    }
+                    val newIndex = st.videos.size
+                    val combined = st.videos + fresh
+                    st.copy(
+                        isLoading = false,
+                        errorMessage = null,
+                        videos = combined,
+                        selectedVideoIndex = newIndex,
+                        resumePositionMs = if (preservePositionMs >= 0L) preservePositionMs else st.resumePositionMs,
+                        fallbackBannerMessage = "Fallback: $firstSource (${fresh.size} mirrors)",
+                    )
+                }
+                withContext(Dispatchers.Main) {
+                    if (addedCount > 0) {
+                        onResult?.invoke(true, firstSource)
+                    } else {
+                        onResult?.invoke(false, "No new backup extension mirrors found")
+                    }
+                }
+            } else {
+                if (forceRetry) {
+                    _state.update { st ->
+                        if (st.currentEpisode?.id == episode.id) {
+                            st.copy(isLoading = false, errorMessage = previousError)
+                        } else {
+                            st
+                        }
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    onResult?.invoke(false, "No backup extension mirrors found")
+                }
+            }
+        }
+    }
+
+    fun clearFallbackBanner() {
+        _state.update { it.copy(fallbackBannerMessage = null) }
     }
 
     fun setPlaybackSpeed(speed: Float) {
@@ -209,6 +477,7 @@ class DonghuaPlayerViewModel(
     private suspend fun loadEpisode(donghua: Manga, episode: Chapter) {
         val index = episodeList.indexOfFirst { it.id == episode.id }
         sessionStartMs = System.currentTimeMillis()
+        prebufferedNextEpisodeId = null
         _state.update {
             it.copy(
                 isLoading = true,
@@ -219,8 +488,14 @@ class DonghuaPlayerViewModel(
                 hasPreviousEpisode = index > 0,
                 hasNextEpisode = index >= 0 && index < episodeList.lastIndex,
                 resumePositionMs = (episode.lastPageRead.coerceAtLeast(0)) * 1000L,
+                preloadedNextEpisode = null,
+                preloadedNextVideo = null,
+                preloadedNextVideos = emptyList(),
+                aniSkipOpWindow = null,
+                aniSkipEdStartMs = null,
             )
         }
+        fetchAniSkipForEpisode(donghua.id, episode)
 
         // Priority 1: Play instantaneously from IDM Offline storage if already downloaded
         val offlineVideo = withContext(Dispatchers.IO) {
@@ -236,14 +511,51 @@ class DonghuaPlayerViewModel(
             }
         }
 
-        if (resolvedVideos.isEmpty()) {
+        currentCoroutineContext().ensureActive()
+        var finalVideos = resolvedVideos
+        var fallbackNotice: String? = null
+        if (finalVideos.isEmpty() && offlineVideo == null) {
+            crossExtensionAttemptedIds.add(episode.id)
+            val crossMatches = CrossExtensionMirrorResolver.findFallbackMirrors(
+                sourceManager = sourceManager,
+                currentSourceId = donghua.source,
+                donghuaTitle = donghua.title,
+                episodeName = episode.name,
+                episodeNumber = episode.chapterNumber.toFloat(),
+            )
+            if (crossMatches.isNotEmpty()) {
+                finalVideos = crossMatches.flatMap { it.videos }.map { vid ->
+                    if (WebViewStreamSniffer.isLikelyEmbedOrPageUrl(vid)) {
+                        WebViewStreamSniffer.resolveEmbedVideo(context, vid) ?: vid
+                    } else {
+                        vid
+                    }
+                }
+                fallbackNotice = "Cross-extension fallback: ${crossMatches.first().sourceName}"
+            }
+        }
+
+        currentCoroutineContext().ensureActive()
+        if (finalVideos.isEmpty()) {
             _state.update {
                 it.copy(
                     isLoading = false,
                     videos = emptyList(),
                     isPlayingOffline = false,
+                    fallbackBannerMessage = null,
                     errorMessage = "No playable video stream found for ${episode.name}. " +
                         "Add a local video file (.mp4/.mkv/.webm/.m3u8) or a donghua video extension.",
+                )
+            }
+        } else if (resolvedVideos.isEmpty() && finalVideos.isNotEmpty()) {
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    videos = finalVideos,
+                    selectedVideoIndex = 0,
+                    isPlayingOffline = false,
+                    fallbackBannerMessage = fallbackNotice,
+                    errorMessage = null,
                 )
             }
         } else {
@@ -287,7 +599,19 @@ class DonghuaPlayerViewModel(
                         emptyList()
                     }
                 }
-                is VideoSource -> source.getVideoList(sChapter)
+                is VideoSource -> {
+                    val rawList = source.getVideoList(sChapter)
+                    if (rawList.isNotEmpty() && rawList.all { WebViewStreamSniffer.isLikelyEmbedOrPageUrl(it) }) {
+                        val firstSniffed = WebViewStreamSniffer.resolveEmbedVideo(context, rawList.first())
+                        if (firstSniffed != null) {
+                            listOf(firstSniffed) + rawList.drop(1)
+                        } else {
+                            rawList
+                        }
+                    } else {
+                        rawList
+                    }
+                }
                 else -> {
                     val headers = (source as? HttpSource)?.headers
                     if (isDirectVideoUrl(sChapter.url)) {
@@ -300,7 +624,8 @@ class DonghuaPlayerViewModel(
                             ),
                         )
                     } else {
-                        source.getPageList(sChapter)
+                        val pages = source.getPageList(sChapter)
+                        val directVideos = pages
                             .mapNotNull { page ->
                                 val candidate = page.imageUrl?.takeIf { it.isNotBlank() } ?: page.url
                                 candidate.takeIf { isDirectVideoUrl(it) }
@@ -313,6 +638,26 @@ class DonghuaPlayerViewModel(
                                     headers = headers,
                                 )
                             }
+                        if (directVideos.isNotEmpty()) {
+                            directVideos
+                        } else {
+                            val firstPageUrl = pages.firstOrNull()?.let { p ->
+                                p.imageUrl?.takeIf { it.isNotBlank() } ?: p.url
+                            } ?: sChapter.url
+                            val sniffed = WebViewStreamSniffer.sniffStream(context, firstPageUrl, headers)
+                            if (sniffed != null) {
+                                listOf(
+                                    Video(
+                                        url = sniffed.streamUrl,
+                                        quality = "WebView Sniffed",
+                                        videoUrl = sniffed.streamUrl,
+                                        headers = sniffed.headers ?: headers,
+                                    ),
+                                )
+                            } else {
+                                emptyList()
+                            }
+                        }
                     }
                 }
             }
@@ -339,9 +684,14 @@ class DonghuaPlayerViewModel(
         if (eval.shouldSyncTracker) {
             syncedEpisodeIds.add(episode.id)
         }
+        WatchStatsStore.recordSession(
+            context = context,
+            sessionDeltaMs = eval.clampedSessionDeltaMs,
+            completedEpisode = eval.shouldSyncTracker,
+        )
         val epIndex = episodeList.indexOfFirst { it.id == episode.id }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + NonCancellable) {
             try {
                 updateChapter.await(
                     ChapterUpdate(episode.id) {
@@ -370,8 +720,46 @@ class DonghuaPlayerViewModel(
                         setupJobOnFailure = true,
                     )
                 }
+                if (eval.isCompleted) {
+                    if (videoPrefs.autoDeleteWatchedOffline.get() && offlineDownloader.isDownloaded(episode.id)) {
+                        offlineDownloader.deleteDownload(episode.id)
+                    }
+                    val autoNextCount = videoPrefs.autoDownloadNextCount.get().coerceIn(0, 5)
+                    if (autoNextCount > 0 && transferGuard.networkBlock(automatic = true) == null &&
+                        autoQueuedEpisodeIds.add(episode.id)
+                    ) {
+                        queueNextEpisodesOffline(autoNextCount, automatic = true)
+                    }
+                }
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e) { "Failed to save donghua watch progress" }
+            }
+        }
+    }
+
+    private fun fetchAniSkipForEpisode(mangaId: Long, episode: Chapter) {
+        val epNum = episode.chapterNumber.toInt()
+        if (epNum <= 0) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val malTrack = getTracks.await(mangaId).firstOrNull { it.trackerId == 1L && it.remoteId > 0L }
+                ?: return@launch
+            val skipTimes = AniSkipClient.fetchSkipTimes(
+                context = context,
+                malId = malTrack.remoteId,
+                episodeNumber = epNum,
+            )
+            if (!skipTimes.hasAny) return@launch
+            _state.update { st ->
+                if (st.currentEpisode?.id == episode.id) {
+                    st.copy(
+                        aniSkipOpWindow = skipTimes.op?.let {
+                            LearnedOpWindow(startMs = it.startMs, skipSeconds = it.durationSeconds)
+                        },
+                        aniSkipEdStartMs = skipTimes.ed?.startMs,
+                    )
+                } else {
+                    st
+                }
             }
         }
     }
@@ -396,6 +784,12 @@ class DonghuaPlayerViewModel(
         val hasPreviousEpisode: Boolean = false,
         val hasNextEpisode: Boolean = false,
         val isPlayingOffline: Boolean = false,
+        val preloadedNextEpisode: Chapter? = null,
+        val preloadedNextVideo: Video? = null,
+        val preloadedNextVideos: List<Video> = emptyList(),
+        val aniSkipOpWindow: LearnedOpWindow? = null,
+        val aniSkipEdStartMs: Long? = null,
+        val fallbackBannerMessage: String? = null,
         val errorMessage: String? = null,
     ) {
         val activeVideo: Video?

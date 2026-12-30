@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import eu.kanade.tachiyomi.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -27,6 +28,7 @@ import java.util.Locale
 class OfflineDownloadService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var collectorJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -39,7 +41,10 @@ class OfflineDownloadService : Service() {
         startForegroundCompat(
             buildNotification(title = "XianStream Offline Download", subtitle = "Starting...", pct = 0),
         )
-        scope.launch {
+        if (collectorJob?.isActive == true) {
+            return START_NOT_STICKY
+        }
+        collectorJob = scope.launch {
             appGraph.idmOfflineVideoDownloader.tasks.collect { map ->
                 val active = map.values.filter {
                     it.status == OfflineDownloadStatus.DOWNLOADING || it.status == OfflineDownloadStatus.QUEUED

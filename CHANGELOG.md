@@ -11,6 +11,10 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - `Other` - for technical stuff.
 
 ## [Unreleased]
+### Improved
+- Respect Wi-Fi-only settings for offline video downloads and preparing the next episode to play; pause on low storage and keep progress when a download can safely resume.
+- Improve player control labels and touch targets for screen readers and small screens.
+- Include recent playback errors and recovery steps when you copy a diagnostic report, without including stream links or credentials.
 ### Added
 - Skip intros and outros on their own, fall asleep to a timer that fades the audio out before pausing, pick a different audio or subtitle language, and download a whole season at once
 - Add experimental high quality reader renderer (Settings → Advanced → Use high quality renderer) with better image scaling, page transition animations, dual page view and display cutout handling ([@wwww-wwww](https://github.com/wwww-wwww)) ([#3388](https://github.com/mihonapp/mihon/pull/3388))
