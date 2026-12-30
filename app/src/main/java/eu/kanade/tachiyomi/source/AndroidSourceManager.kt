@@ -8,6 +8,7 @@ import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.source.donghua.BuiltInDonghuaSources
 import eu.kanade.tachiyomi.source.online.HttpSource
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,36 +43,46 @@ class AndroidSourceManager(
 
     private val stubSourcesMap = ConcurrentHashMap<Long, StubSource>()
 
+    private val stubSourcesLoaded = CompletableDeferred<Unit>()
+
     override val sources: Flow<List<Source>> = sourcesMapFlow
         .filterNotNull()
         .map { it.values.toList() }
 
     init {
         scope.launch {
+            sourceRepository.subscribeAll()
+                .collectLatest { sources ->
+                    sources.forEach {
+                        stubSourcesMap[it.id] = it
+                    }
+                    stubSourcesLoaded.complete(Unit)
+                }
+        }
+
+        scope.launch {
             extensionManager.loadedExtensionsFlow
                 .collectLatest { extensions ->
                     val mutableMap = ConcurrentHashMap<Long, Source>(
                         mapOf(LocalSource.ID to localSource),
                     )
+                    val stubsToSync = ArrayList<StubSource>()
                     builtInDonghuaSources.getAll().forEach { builtIn ->
                         mutableMap[builtIn.id] = builtIn
-                        registerStubSource(StubSource.from(builtIn))
+                        stubsToSync.add(StubSource.from(builtIn))
                     }
                     extensions.forEach { extension ->
                         extension.sources.forEach {
                             mutableMap[it.id] = it
-                            registerStubSource(StubSource.from(it))
+                            stubsToSync.add(StubSource.from(it))
                         }
                     }
                     sourcesMapFlow.value = mutableMap
-                }
-        }
 
-        scope.launch {
-            sourceRepository.subscribeAll()
-                .collectLatest { sources ->
-                    sources.forEach {
-                        stubSourcesMap[it.id] = it
+                    stubSourcesLoaded.await()
+                    val changed = stubsToSync.filter { stubSourcesMap[it.id] != it }
+                    if (changed.isNotEmpty()) {
+                        changed.forEach { syncStubSource(it) }
                     }
                 }
         }
@@ -101,18 +112,22 @@ class AndroidSourceManager(
     }
 
     override suspend fun getStubSources(): List<StubSource> {
-        val onlineSourceIds = getOnlineSources().map { it.id }
+        val onlineSourceIds = getOnlineSources().mapTo(HashSet()) { it.id }
         return stubSourcesMap.values.filterNot { it.id in onlineSourceIds }
     }
 
     private fun registerStubSource(source: StubSource) {
         scope.launch {
-            val dbSource = sourceRepository.getStubSource(source.id)
-            if (dbSource == source) return@launch
-            sourceRepository.upsertStubSource(source.id, source.lang, source.name)
-            if (dbSource != null) {
-                downloadManager.value.renameSource(dbSource, source)
-            }
+            syncStubSource(source)
+        }
+    }
+
+    private suspend fun syncStubSource(source: StubSource) {
+        val dbSource = sourceRepository.getStubSource(source.id)
+        if (dbSource == source) return
+        sourceRepository.upsertStubSource(source.id, source.lang, source.name)
+        if (dbSource != null) {
+            downloadManager.value.renameSource(dbSource, source)
         }
     }
 
