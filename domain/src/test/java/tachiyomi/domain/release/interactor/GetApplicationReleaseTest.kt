@@ -42,9 +42,7 @@ class GetApplicationReleaseTest {
             ),
         )
 
-        (result as GetApplicationRelease.Result.NewUpdate).release shouldBe GetApplicationRelease.Result.NewUpdate(
-            release,
-        ).release
+        result shouldBe GetApplicationRelease.Result.NewUpdate(release)
     }
 
     @Test
@@ -68,9 +66,7 @@ class GetApplicationReleaseTest {
             ),
         )
 
-        (result as GetApplicationRelease.Result.NewUpdate).release shouldBe GetApplicationRelease.Result.NewUpdate(
-            release,
-        ).release
+        result shouldBe GetApplicationRelease.Result.NewUpdate(release)
     }
 
     @Test

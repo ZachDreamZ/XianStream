@@ -30,7 +30,7 @@ env:
 
 jobs:
   checks:
-    name: Lint, Tests & Migrations
+    name: Spotless, Tests & Migrations
     runs-on: 'ubuntu-26.04'
 
     steps:
@@ -59,6 +59,38 @@ jobs:
         id: checks
         run: ./gradlew spotlessCheck verifySqlDelightMigration testDebugUnitTest --build-cache --parallel --max-workers=4 -Dorg.gradle.vfs.watch=false
 
+      - name: Summarize unit test timings
+        if: ${{ !cancelled() && (steps.checks.outcome == 'success' || steps.checks.outcome == 'failure') }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import xml.etree.ElementTree as ET
+          files = sorted(pathlib.Path(".").glob("**/build/test-results/testDebugUnitTest/TEST-*.xml"))
+          total_tests = 0
+          total_time = 0.0
+          rows = []
+          for f in files:
+              root = ET.parse(f).getroot()
+              tests = int(root.attrib.get("tests", "0"))
+              elapsed = float(root.attrib.get("time", "0"))
+              total_tests += tests
+              total_time += elapsed
+              rows.append((elapsed, tests, root.attrib.get("name", f.stem)))
+          rows.sort(reverse=True)
+          lines = [
+              f"Unit tests: {total_tests} across {len(files)} XML files, summed class time: {total_time:.3f}s",
+          ]
+          for elapsed, tests, name in rows:
+              lines.append(f"  {elapsed:7.3f}s ({tests:2d} tests) {name}")
+          text = "\n".join(lines)
+          print(text)
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a", encoding="utf-8") as fh:
+                  fh.write(f"```\n{text}\n```\n")
+          PY
+
       - name: Upload test report
         if: steps.checks.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -66,11 +98,32 @@ jobs:
           name: test-report-${{ github.sha }}
           path: app/build/reports/tests/testDebugUnitTest
 
+  android-lint:
+    name: Android Debug Lint
+    runs-on: 'ubuntu-26.04'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+
+      - name: Set up JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: false
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+
       - name: Run full Android debug lint
         id: android-lint
-        if: ${{ !cancelled() && (steps.checks.outcome == 'success' || steps.checks.outcome == 'failure') }}
         run: |
-          ./gradlew :app:lintDebug --build-cache --no-daemon --max-workers=1 --no-parallel \
+          ./gradlew :app:lintDebug --build-cache --parallel --max-workers=4 \
             -Dorg.gradle.jvmargs="-Xmx6g -Xms512m -XX:+UseG1GC -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
             -Dorg.gradle.vfs.watch=false
 
