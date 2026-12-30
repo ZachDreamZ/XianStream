@@ -913,11 +913,11 @@ class Downloader(
 // Arbitrary minimum required space to start a download: 200 MB
 private const val MIN_DISK_SPACE = 200L * 1024 * 1024
 
-internal fun indexDownloadedPageFiles(files: Array<UniFile>): Map<String, UniFile> {
+internal fun indexDownloadedPageFiles(files: Array<out UniFile?>): Map<String, UniFile> {
     if (files.isEmpty()) return emptyMap()
     val indexed = HashMap<String, UniFile>(files.size)
     for (file in files) {
-        val name = file.name ?: continue
+        val name = file?.name ?: continue
         if (!name.endsWith(".tmp")) {
             indexed.putIfAbsent(name.substringBefore('.').removeSuffix("__001"), file)
         }
