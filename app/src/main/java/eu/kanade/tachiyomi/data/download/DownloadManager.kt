@@ -10,15 +10,12 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.player.engine.IdmOfflineVideoDownloader
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
-import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
@@ -34,6 +31,8 @@ import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
  * This class is used to manage chapter downloads in the application. It must be instantiated once
@@ -458,32 +457,40 @@ class DownloadManager(
         }
     }
 
-    fun statusFlow(): Flow<Download> = queueState
-        .flatMapLatest { downloads ->
-            downloads
-                .map { download ->
-                    download.statusFlow.drop(1).map { download }
-                }
-                .merge()
-        }
-        .onStart {
-            emitAll(
-                queueState.value.filter { download -> download.status == Download.State.DOWNLOADING }.asFlow(),
-            )
-        }
+    fun statusFlow(): Flow<Download> = downloadUpdatesFlow { download -> download.statusFlow }
 
-    fun progressFlow(): Flow<Download> = queueState
-        .flatMapLatest { downloads ->
-            downloads
-                .map { download ->
-                    download.progressFlow.drop(1).map { download }
+    fun progressFlow(): Flow<Download> = downloadUpdatesFlow { download -> download.progressFlow }
+
+    private fun <T> downloadUpdatesFlow(updates: (Download) -> Flow<T>): Flow<Download> {
+        val queue = queueState
+        return channelFlow {
+            queue.value
+                .filter { download -> download.status == Download.State.DOWNLOADING }
+                .forEach { download -> send(download) }
+
+            val collectors = IdentityHashMap<Download, Job>()
+            queue.collect { downloads ->
+                val queued = Collections.newSetFromMap(IdentityHashMap<Download, Boolean>())
+                queued.addAll(downloads)
+
+                val iterator = collectors.entries.iterator()
+                while (iterator.hasNext()) {
+                    val (download, collector) = iterator.next()
+                    if (download !in queued) {
+                        collector.cancel()
+                        iterator.remove()
+                    }
                 }
-                .merge()
+
+                for (download in downloads) {
+                    if (download in collectors) continue
+                    collectors[download] = launch {
+                        updates(download)
+                            .drop(1)
+                            .collect { send(download) }
+                    }
+                }
+            }
         }
-        .onStart {
-            emitAll(
-                queueState.value.filter { download -> download.status == Download.State.DOWNLOADING }
-                    .asFlow(),
-            )
-        }
+    }
 }
