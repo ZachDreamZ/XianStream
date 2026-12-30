@@ -312,9 +312,10 @@ class IdmMultiStreamDataSource(
             }
         }
 
-        return try {
+        var winner: ChunkSlot? = null
+        try {
             synchronized(signal) {
-                while (true) {
+                while (winner == null) {
                     val primaryReady = primarySlot.hasBytesOrComplete(offsetInChunk)
                     val hedgeReady = hedgeSlot.hasBytesOrComplete(offsetInChunk)
                     val primaryFailed = primarySlot.failure != null
@@ -333,29 +334,28 @@ class IdmMultiStreamDataSource(
                             scheduleSlidingWindow(readPosition)
                         }
                         hedgeSlot.markConsumed()
-                        return hedgeSlot
-                    }
-                    if (primaryReady) {
+                        winner = hedgeSlot
+                    } else if (primaryReady) {
                         hedgeSlot.cancel()
                         hedgeJob.cancel()
                         primarySlot.markConsumed()
-                        return primarySlot
-                    }
-                    if (primaryFailed && hedgeFailed) {
+                        winner = primarySlot
+                    } else if (primaryFailed && hedgeFailed) {
                         throw hedgeSlot.failure ?: primarySlot.failure ?: IOException("Chunk $chunkIndex failed")
-                    }
-                    if (!opened) {
+                    } else if (!opened) {
                         hedgeSlot.cancel()
                         hedgeJob.cancel()
                         throw IOException("IDM DataSource closed while awaiting chunk $chunkIndex")
+                    } else {
+                        signal.wait(50L)
                     }
-                    signal.wait(50L)
                 }
             }
         } finally {
             primarySlot.onProgress = null
             hedgeSlot.onProgress = null
         }
+        return winner ?: throw IOException("Chunk $chunkIndex produced no winner")
     }
 
     private fun openFallback(dataSpec: DataSpec): Long {
