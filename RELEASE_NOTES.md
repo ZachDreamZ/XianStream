@@ -1,5 +1,15 @@
 # XianStream Release Notes
 
+## Playback skip markers, documentation, and unused reader cleanup
+
+- Broken intro and ending chapter timestamps are ignored, so playback no longer skips the wrong scene or jumps ahead incorrectly.
+- The README now matches the default extension installer and explains how Huawei devices can switch installers.
+- Unused manga reader screens were removed. Episodes still open in the player.
+
+This release retains the existing app package and release signing certificate for in-app updates.
+
+---
+
 ## Safer offline downloads & accessible player controls
 
 - Offline video downloads and automatic episode preparation respect the Wi-Fi-only preference, pause safely on low storage, and retain valid download progress when transfers can resume.
