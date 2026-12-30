@@ -266,6 +266,7 @@ class DownloadManagerFlowTest {
             downloadPreferences = mockk(relaxed = true),
             downloader = downloader,
             pendingDeleter = mockk(relaxed = true),
+            offlineDownloader = mockk(relaxed = true),
         )
     }
 
