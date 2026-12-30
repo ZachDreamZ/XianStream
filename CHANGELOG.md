@@ -12,6 +12,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 ### Improved
+- Wait until playback is ready before prefetching later HLS segments, so the first moments of a stream are not slowed down by extra downloads.
 - Respect Wi-Fi-only settings for offline video downloads and preparing the next episode to play; pause on low storage and keep progress when a download can safely resume.
 - Improve player control labels and touch targets for screen readers and small screens.
 - Include recent playback errors and recovery steps when you copy a diagnostic report, without including stream links or credentials.
