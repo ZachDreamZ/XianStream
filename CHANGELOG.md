@@ -11,6 +11,8 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - `Other` - for technical stuff.
 
 ## [Unreleased]
+### Fixed
+- Ignore broken intro and ending chapter timestamps so playback does not skip valid scenes or jump to the next episode incorrectly.
 ### Improved
 - Respect Wi-Fi-only settings for offline video downloads and preparing the next episode to play; pause on low storage and keep progress when a download can safely resume.
 - Improve player control labels and touch targets for screen readers and small screens.
