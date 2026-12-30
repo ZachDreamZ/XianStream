@@ -2,7 +2,6 @@ package eu.kanade.tachiyomi.ui.player.engine
 
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.database.DatabaseProvider
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import com.sun.net.httpserver.HttpServer
@@ -171,9 +170,10 @@ class HlsSegmentPrefetcherBenchmarkTest {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun newCache(name: String): SimpleCache {
         val dir = File(tempDir, name).apply { mkdirs() }
-        return SimpleCache(dir, NoOpCacheEvictor(), null as DatabaseProvider?)
+        return SimpleCache(dir, NoOpCacheEvictor())
     }
 
     private class ThrottledHlsServer(
