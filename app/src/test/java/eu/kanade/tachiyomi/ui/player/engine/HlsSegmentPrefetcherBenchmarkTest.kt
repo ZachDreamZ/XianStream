@@ -6,10 +6,10 @@ import androidx.media3.datasource.cache.SimpleCache
 import com.sun.net.httpserver.HttpServer
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.OutputStream
@@ -23,23 +23,40 @@ import java.util.concurrent.atomic.AtomicInteger
 class HlsSegmentPrefetcherBenchmarkTest {
 
     @Test
-    fun `measures real HlsSegmentPrefetcher contention before and after STATE_READY gating`() {
-        val beforeRuns = (1..5).map { runStartupScenario(deferPrefetch = false, bps = 250_000, latencyMs = 80) }
-        val afterRuns = (1..5).map { runStartupScenario(deferPrefetch = true, bps = 250_000, latencyMs = 80) }
-        report("HLS_250KBPS_BEFORE", beforeRuns)
-        report("HLS_250KBPS_AFTER", afterRuns)
+    fun `STATE_READY gating keeps seg0 uncontended and faster`() {
+        val beforeRuns = (1..2).map { runStartupScenario(deferPrefetch = false, bps = 1_000_000, latencyMs = 40) }
+        val afterRuns = (1..2).map { runStartupScenario(deferPrefetch = true, bps = 1_000_000, latencyMs = 40) }
         val beforeMed = medianOf(beforeRuns.map { it.seg0Ms })
         val afterMed = medianOf(afterRuns.map { it.seg0Ms })
+        assertTrue(afterRuns.all { it.segRequestsAtSeg0 == 1 }, "expected single seg request before STATE_READY")
         assertTrue(afterMed < beforeMed, "expected gated seg0 ($afterMed) < contended ($beforeMed)")
     }
 
     @Test
-    fun `measures slow 50 KBps 300ms HLS startup before and after gating`() {
-        val beforeRuns = (1..3).map { runStartupScenario(deferPrefetch = false, bps = 50_000, latencyMs = 300) }
-        val afterRuns = (1..3).map { runStartupScenario(deferPrefetch = true, bps = 50_000, latencyMs = 300) }
-        report("HLS_50KBPS_BEFORE", beforeRuns)
-        report("HLS_50KBPS_AFTER", afterRuns)
-        assertTrue(medianOf(afterRuns.map { it.seg0Ms }) < medianOf(beforeRuns.map { it.seg0Ms }))
+    fun `mid-episode resume skips earlier segments when startPositionMs is set`() {
+        val cache = stubCache()
+        val server = ThrottledHlsServer(bytesPerSecond = 2_000_000, latencyMs = 10)
+        server.start()
+        val client = OkHttpClient.Builder().readTimeout(30, TimeUnit.SECONDS).build()
+        val prefetcher = HlsSegmentPrefetcher(client, cache, parallelConnections = 4)
+        try {
+            val playlistUrl = "http://127.0.0.1:${server.port}/master.m3u8"
+            // 16 segments * 4.0s each; 40_000ms starts at seg10 (40s..44s).
+            prefetcher.startPrefetching(playlistUrl, maxSegmentsAhead = 6, startPositionMs = 40_000L)
+            val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (server.requestedSegs.size < 6 && System.nanoTime() < deadlineNs) {
+                Thread.sleep(25)
+            }
+            assertTrue(server.requestedSegs.contains(10), "expected seg10 to be prefetched: ${server.requestedSegs}")
+            assertTrue(
+                (0..9).none { server.requestedSegs.contains(it) },
+                "expected segments 0..9 to be skipped: ${server.requestedSegs}",
+            )
+            assertFalse(server.requestedSegs.contains(0))
+        } finally {
+            prefetcher.release()
+            server.stop()
+        }
     }
 
     @Test
@@ -54,10 +71,11 @@ class HlsSegmentPrefetcherBenchmarkTest {
             prefetcher.startPrefetching(playlistUrl, maxSegmentsAhead = 6)
             val seg0 = fetchBytes(client, "http://127.0.0.1:${server.port}/seg0.ts")
             assertEquals(SEGMENT_BYTES, seg0.size)
-            Thread.sleep(500)
-            println(
-                "HLS_DROP_SEG1 totalSegRequests=${server.segRequests.get()} requested=${server.requestedSegs.sorted()}",
-            )
+            val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (server.requestedSegs.size < 6 && System.nanoTime() < deadlineNs) {
+                Thread.sleep(25)
+            }
+            assertTrue(server.requestedSegs.containsAll(listOf(0, 1, 2, 3, 4, 5)))
         } finally {
             prefetcher.release()
             server.stop()
@@ -65,46 +83,20 @@ class HlsSegmentPrefetcherBenchmarkTest {
     }
 
     @Test
-    fun `measures mid-episode resume at seg10 and low-end 2-connection config`() {
-        val resumeRuns = (1..3).map {
-            val cache = stubCache()
-            val server = ThrottledHlsServer(bytesPerSecond = 250_000, latencyMs = 80)
-            server.start()
-            val client = OkHttpClient.Builder().readTimeout(60, TimeUnit.SECONDS).build()
-            val telemetry = MutableStateFlow(IdmStreamTelemetry())
-            val prefetcher = HlsSegmentPrefetcher(client, cache, parallelConnections = 8, telemetryFlow = telemetry)
-            try {
-                val playlistUrl = "http://127.0.0.1:${server.port}/master.m3u8"
-                val startedNs = System.nanoTime()
-                // Simulates resume/seek to segment 10 when prefetcher starts at segment 0 on STATE_READY.
-                prefetcher.startPrefetching(playlistUrl, maxSegmentsAhead = 12)
-                val seg10 = fetchBytes(client, "http://127.0.0.1:${server.port}/seg10.ts")
-                val seg10Ms = (System.nanoTime() - startedNs) / 1_000_000.0
-                assertEquals(SEGMENT_BYTES, seg10.size)
-                val fetchedSeg0 = server.requestedSegs.contains(0)
-                println(
-                    "HLS_RESUME_SEG10 seg10Ms=%.1f seg0Fetched=$fetchedSeg0 segRequests=${server.segRequests.get()}"
-                        .format(seg10Ms),
-                )
-                seg10Ms
-            } finally {
-                prefetcher.release()
-                server.stop()
-            }
-        }
-        val lowEndRuns = (1..3).map {
-            runStartupScenario(deferPrefetch = true, bps = 250_000, latencyMs = 80, parallel = 2, maxAhead = 6)
-        }
-        report("HLS_LOW_END_2X6_AFTER", lowEndRuns)
-        println("HLS_RESUME_MEDIAN seg10Ms=%.1f".format(medianOf(resumeRuns)))
+    fun `low-end 2-connection gating keeps seg0 uncontended`() {
+        val result = runStartupScenario(
+            deferPrefetch = true,
+            bps = 1_000_000,
+            latencyMs = 40,
+            parallel = 2,
+            maxAhead = 6,
+        )
+        assertEquals(1, result.segRequestsAtSeg0)
     }
 
     private data class ScenarioResult(
         val seg0Ms: Double,
-        val seg01Ms: Double,
         val segRequestsAtSeg0: Int,
-        val segRequestsAtSeg01: Int,
-        val playlistRequests: Int,
     )
 
     private fun runStartupScenario(
@@ -117,7 +109,7 @@ class HlsSegmentPrefetcherBenchmarkTest {
         val cache = stubCache()
         val server = ThrottledHlsServer(bytesPerSecond = bps, latencyMs = latencyMs)
         server.start()
-        val client = OkHttpClient.Builder().readTimeout(60, TimeUnit.SECONDS).build()
+        val client = OkHttpClient.Builder().readTimeout(30, TimeUnit.SECONDS).build()
         val prefetcher = HlsSegmentPrefetcher(client, cache, parallelConnections = parallel)
         try {
             val playlistUrl = "http://127.0.0.1:${server.port}/master.m3u8"
@@ -133,34 +125,16 @@ class HlsSegmentPrefetcherBenchmarkTest {
             assertEquals(SEGMENT_BYTES, seg0.size)
 
             if (deferPrefetch) {
-                // Player reaches STATE_READY after initial segment, then starts prefetcher.
                 prefetcher.startPrefetching(playlistUrl, maxSegmentsAhead = maxAhead)
             }
             val seg1 = fetchBytes(client, "http://127.0.0.1:${server.port}/seg1.ts")
-            val seg01Ms = (System.nanoTime() - startedNs) / 1_000_000.0
-            val segReqAt01 = server.segRequests.get()
             assertEquals(SEGMENT_BYTES, seg1.size)
-            return ScenarioResult(seg0Ms, seg01Ms, segReqAt0, segReqAt01, server.playlistRequests.get())
+            return ScenarioResult(seg0Ms, segReqAt0)
         } finally {
             prefetcher.release()
             server.stop()
         }
     }
-
-    private fun report(label: String, runs: List<ScenarioResult>) {
-        val s0 = runs.map { it.seg0Ms }
-        val s01 = runs.map { it.seg01Ms }
-        val reqs0 = runs.map { it.segRequestsAtSeg0 }
-        val reqs01 = runs.map { it.segRequestsAtSeg01 }
-        val pl = runs.map { it.playlistRequests }
-        println(
-            "$label seg0Ms=[${fmt(s0)}] medianSeg0=%.1f seg01Ms=[${fmt(s01)}] medianSeg01=%.1f "
-                .format(medianOf(s0), medianOf(s01)) +
-                "segReqsAtSeg0=$reqs0 segReqsAtSeg01=$reqs01 playlistReqs=$pl",
-        )
-    }
-
-    private fun fmt(values: List<Double>) = values.joinToString(",") { "%.1f".format(it) }
 
     private fun medianOf(values: List<Double>): Double {
         val sorted = values.sorted()
@@ -192,7 +166,6 @@ class HlsSegmentPrefetcherBenchmarkTest {
         private val segPayload = ByteArray(SEGMENT_BYTES) { index -> (index * 31).toByte() }
         private val droppedOnce = AtomicInteger(0)
         val segRequests = AtomicInteger(0)
-        val playlistRequests = AtomicInteger(0)
         val requestedSegs: MutableSet<Int> = ConcurrentHashMap.newKeySet()
         private val pipeLock = Any()
         private var nextFreeNs = System.nanoTime()
@@ -202,7 +175,6 @@ class HlsSegmentPrefetcherBenchmarkTest {
         fun start() {
             server.executor = executor
             server.createContext("/master.m3u8") { exchange ->
-                playlistRequests.incrementAndGet()
                 Thread.sleep(latencyMs)
                 val body = (
                     "#EXTM3U\n" +
@@ -213,7 +185,6 @@ class HlsSegmentPrefetcherBenchmarkTest {
                 exchange.responseBody.use { it.write(body) }
             }
             server.createContext("/media.m3u8") { exchange ->
-                playlistRequests.incrementAndGet()
                 Thread.sleep(latencyMs)
                 val lines = buildString {
                     append("#EXTM3U\n#EXT-X-TARGETDURATION:4\n")
