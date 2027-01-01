@@ -12,6 +12,7 @@ import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.data.notification.NotificationHandler
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
+import eu.kanade.tachiyomi.source.VideoSource
 import eu.kanade.tachiyomi.util.lang.chop
 import eu.kanade.tachiyomi.util.system.cancelNotification
 import eu.kanade.tachiyomi.util.system.notificationBuilder
@@ -101,11 +102,18 @@ class DownloadNotifier(
                 )
             }
 
-            val downloadingProgressText = context.stringResource(
-                MR.strings.chapter_downloading_progress,
-                download.downloadedImages,
-                download.pages!!.size,
-            )
+            val isVideo = download.source is VideoSource
+            val current = if (isVideo) download.progress else download.downloadedImages
+            val total = if (isVideo) 100 else download.pages!!.size
+            val downloadingProgressText = if (isVideo) {
+                "$current%"
+            } else {
+                context.stringResource(
+                    MR.strings.chapter_downloading_progress,
+                    current,
+                    total,
+                )
+            }
 
             if (preferences.hideNotificationContent.get()) {
                 setContentTitle(downloadingProgressText)
@@ -121,7 +129,7 @@ class DownloadNotifier(
                 setContentText(downloadingProgressText)
             }
 
-            setProgress(download.pages!!.size, download.downloadedImages, false)
+            setProgress(total, current, false)
             setOngoing(true)
 
             show(Notifications.ID_DOWNLOAD_CHAPTER_PROGRESS)

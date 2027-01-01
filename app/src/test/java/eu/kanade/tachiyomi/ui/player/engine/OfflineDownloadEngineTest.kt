@@ -17,6 +17,24 @@ import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 class OfflineDownloadEngineTest {
+    @Test
+    fun `OK mirror accepts only the requested movie and trusted playlist hosts`() {
+        assertEquals("52", OkVideoMirror.embedId("https://ok.ru/videoembed/52"))
+        assertNull(OkVideoMirror.embedId("https://ok.ru.example/videoembed/52"))
+        val url = "https://ok6-1.vkuser.net/video.m3u8?one=1&two=2"
+        val data = """{"flashvars":{"metadata":{"movie":{"id":"52"},"hlsManifestUrl":"$url"}}}"""
+        val html = """<div data-module="OKVideo" data-options='${data.replace("&", "&amp;")}'></div>"""
+        assertEquals(url, OkVideoMirror.parse(html, "52")?.playlist)
+        assertNull(OkVideoMirror.parse(html, "51"))
+        assertNull(OkVideoMirror.parse(html.replace("vkuser.net", "example.com"), "52"))
+        assertNull(OkVideoMirror.parse("<html>Deleted</html>", "52"))
+        val streams = OkVideoMirror.Streams(url, mapOf("low" to "small", "full" to "large"))
+        val master = "#EXT-X-STREAM-INF:QUALITY=low,RESOLUTION=426x180\n" +
+            "#EXT-X-STREAM-INF:QUALITY=full,RESOLUTION=1920x816"
+        assertEquals("small", streams.direct(master, 180))
+        assertEquals("large", streams.direct(master, null))
+        assertNull(streams.direct(master, 720))
+    }
 
     @Test
     fun `isHlsPlaylist detects m3u8 URLs, mpegurl Content-Type, and opaque proxy EXTM3U magic bytes`() {

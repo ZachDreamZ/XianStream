@@ -147,7 +147,7 @@ object OfflineDownloadHelpers {
         return ((remaining / ratePerMs) / 1000.0).toLong().coerceAtLeast(0L)
     }
 
-    private fun attributes(line: String): Map<String, String> =
+    internal fun attributes(line: String): Map<String, String> =
         ATTRIBUTE_REGEX.findAll(line.substringAfter(':')).associate {
             it.groupValues[1] to it.groupValues[2].removeSurrounding("\"")
         }

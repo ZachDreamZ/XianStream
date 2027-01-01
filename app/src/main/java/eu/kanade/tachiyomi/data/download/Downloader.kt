@@ -387,8 +387,9 @@ class Downloader(
         if (chaptersToQueue.isNotEmpty()) {
             addAllToQueue(chaptersToQueue)
 
-            // Start downloader if needed
-            if (autoStart && wasEmpty) {
+            // Restored or failed entries can leave a non-empty queue without a worker.
+            val wakeVideoQueue = source is VideoSource && chapters.size == 1 && !isPaused && !isRunning
+            if (autoStart && (wasEmpty || wakeVideoQueue)) {
                 val queuedDownloads = queueState.value.count { it.source !is UnmeteredSource }
                 val maxDownloadsFromSource = queueState.value
                     .groupBy { it.source }
@@ -569,12 +570,13 @@ class Downloader(
                 videos = videos,
                 quality = download.videoQuality,
                 onProgress = { pct ->
-                    progressPage.progress = pct.coerceIn(0, 100)
+                    progressPage.progress = pct.coerceIn(0, 99)
                     notifier.onProgressChange(download)
                 },
             )
             progressPage.progress = 100
             progressPage.status = Page.State.Ready
+            notifier.onProgressChange(download)
             download.status = Download.State.DOWNLOADED
         } catch (error: Throwable) {
             if (error is CancellationException) throw error

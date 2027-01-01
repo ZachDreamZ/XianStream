@@ -169,20 +169,29 @@ class IdmOfflineVideoDownloader(
 
     fun isDownloaded(episodeId: Long): Boolean = getDownloadedVideo(episodeId) != null
 
-    /** Inspect master playlists only. Keep the master URL for the download so its audio group isn't lost. */
+    private fun mirrorStreams(url: String, gate: TransferGate): OkVideoMirror.Streams? {
+        val id = OkVideoMirror.embedId(url) ?: return null
+        return try {
+            val (_, html) = fetchHlsPlaylist(url, null, gate)
+            OkVideoMirror.parse(html, id)
+        } catch (_: IOException) {
+            null
+        }
+    }
+
     suspend fun availableQualities(videos: List<Video>): List<Int> = coroutineScope {
         val explicit = videos.mapNotNull { OfflineDownloadHelpers.sourceQuality(it.quality) }
         val adaptive = videos.distinctBy { it.videoUrl ?: it.url }.filter {
-            it.quality.contains("HLS", ignoreCase = true) ||
+            OkVideoMirror.embedId(it.videoUrl ?: it.url) != null ||
+                it.quality.contains("HLS", ignoreCase = true) ||
                 OfflineDownloadHelpers.isHlsPlaylist(it.videoUrl ?: it.url, null, byteArrayOf())
         }.take(4).map { video ->
             async(Dispatchers.IO) {
                 try {
-                    val (url, text) = fetchHlsPlaylist(
-                        video.videoUrl ?: video.url,
-                        video.headers,
-                        TransferGate(offlineRootDir, automatic = false),
-                    )
+                    val gate = TransferGate(offlineRootDir, automatic = false)
+                    val raw = video.videoUrl ?: video.url
+                    val mirror = mirrorStreams(raw, gate)?.playlist
+                    val (url, text) = fetchHlsPlaylist(mirror ?: raw, if (mirror == null) video.headers else null, gate)
                     OfflineDownloadHelpers.hlsQualities(url, text)
                 } catch (_: IOException) {
                     emptyList()
@@ -341,7 +350,10 @@ class IdmOfflineVideoDownloader(
 
             var lastError: Throwable? = null
             var outputFile: File? = null
-            for (candidate in videos) {
+            // Prefer a resolvable mirror over WebView-only pages (including deleted embeds).
+            for (candidate in videos.sortedBy {
+                WebViewStreamSniffer.isLikelyEmbedOrPageUrl(it) && OkVideoMirror.embedId(it.videoUrl ?: it.url) == null
+            }) {
                 currentCoroutineContext().ensureActive()
                 gate.checkNetwork()
                 val sourceQuality = OfflineDownloadHelpers.sourceQuality(candidate.quality)
@@ -349,9 +361,28 @@ class IdmOfflineVideoDownloader(
                 val rawUrl = (candidate.videoUrl ?: candidate.url).trim()
                 if (rawUrl.isBlank()) continue
                 try {
-                    var resolvedUrl = rawUrl
-                    var resolvedHeaders = candidate.headers
-                    if (WebViewStreamSniffer.isLikelyEmbedOrPageUrl(candidate)) {
+                    val streams = mirrorStreams(rawUrl, gate)
+                    val mirror = streams?.playlist
+                    if (streams != null) {
+                        try {
+                            val (_, master) = fetchHlsPlaylist(streams.playlist, null, gate)
+                            val file = streams.direct(master, quality)
+                            if (file != null) {
+                                outputFile = downloadSingleCandidate(
+                                    episodeId, donghuaTitle, episodeName, file, null, quality, quality,
+                                    epDir, onProgress, gate,
+                                )
+                                break
+                            }
+                        } catch (e: OfflineTransferPaused) {
+                            throw e
+                        } catch (_: IOException) {
+                            // Fall back to the same quality on the adaptive stream.
+                        }
+                    }
+                    var resolvedUrl = mirror ?: rawUrl
+                    var resolvedHeaders = if (mirror == null) candidate.headers else null
+                    if (mirror == null && WebViewStreamSniffer.isLikelyEmbedOrPageUrl(candidate)) {
                         val sniffed = WebViewStreamSniffer.sniffStream(context, rawUrl, candidate.headers)
                         if (sniffed != null) {
                             resolvedUrl = sniffed.streamUrl
