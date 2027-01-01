@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.player.engine
 
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -17,6 +18,96 @@ import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 class OfflineDownloadEngineTest {
+    private fun signedPlan(
+        token: String,
+        rendition: String = "h264_hd",
+        host: String = "vod3.cf.dmcdn.net",
+    ): HlsDownloadPlan {
+        fun track(format: String): ParsedHlsMediaPlaylist {
+            val base = "https://$host/sec2($token)/video/fmp4/734023886/$format/3"
+            return ParsedHlsMediaPlaylist(
+                (0L..2L).map { HlsSegment("$base/$it.m4s", it) },
+                "$base/init.mp4",
+            )
+        }
+        return HlsDownloadPlan(track(rendition), track("aac"))
+    }
+
+    @Test
+    fun `signed checkpoints only ignore Dailymotion edge and token rotation`() {
+        val initial = signedPlan("one")
+        val identity = initial.checkpointIdentity()
+        assertEquals(identity, signedPlan("two", host = "vod4.cf.dmcdn.net").checkpointIdentity())
+        assertFalse(identity == signedPlan("one", "h264_sd").checkpointIdentity())
+        assertFalse(identity == initial.copy(audio = null).checkpointIdentity())
+        val otherHost = "notdmcdn.net"
+        assertFalse(
+            signedPlan("one", host = otherHost).checkpointIdentity() ==
+                signedPlan("two", host = otherHost).checkpointIdentity(),
+        )
+        val original = initial.video.segments.first()
+        for (url in listOf(original.url + "?id=2", original.url.replace("734023886", "734023887"))) {
+            val changed = listOf(original.copy(url = url)) + initial.video.segments.drop(1)
+            assertFalse(identity == initial.copy(video = initial.video.copy(segments = changed)).checkpointIdentity())
+        }
+    }
+
+    @Test
+    fun `a failed fragment is retried with fresh links without redoing healthy or saved tracks`() = runBlocking {
+        val saved = mutableListOf<Int>()
+        val renewed = mutableListOf<Int>()
+        signedPlan("old").downloadPending(listOf(1, 2, 3, 5), 2, { signedPlan("new") }) { index, segment ->
+            if ("sec2(new)" in segment.url) renewed.add(index)
+            if (index == 2 && "sec2(old)" in segment.url) throw HlsFetchFailure("timeout", IOException())
+            saved.add(index)
+        }
+        assertEquals(listOf(1, 2, 3, 5), saved.sorted())
+        assertEquals(listOf(2), renewed)
+    }
+
+    @Test
+    fun `expired session recovers every pending fragment and stops on persistent failure`() = runBlocking {
+        val saved = mutableListOf<Int>()
+        val all = (0..5).toList()
+        signedPlan("old").downloadPending(all, 2, { signedPlan("new") }) { index, segment ->
+            if ("sec2(old)" in segment.url) throw HlsFetchFailure("expired", IOException())
+            saved.add(index)
+        }
+        assertEquals(all, saved.sorted())
+        var refreshes = 0
+        assertThrows<HlsFetchFailure> {
+            runBlocking {
+                signedPlan("old").downloadPending(all, 2, {
+                    refreshes++
+                    signedPlan("new")
+                }) { _, _ ->
+                    throw HlsFetchFailure("offline", IOException())
+                }
+            }
+        }
+        assertEquals(1, refreshes)
+    }
+
+    @Test
+    fun `a refreshed rendition cannot be spliced into an old file and disk failures never retry`() {
+        val error = assertThrows<IOException> {
+            runBlocking {
+                signedPlan("old").downloadPending(listOf(1), 2, { signedPlan("new", "h264_sd") }) { _, _ ->
+                    throw HlsFetchFailure("timeout", IOException())
+                }
+            }
+        }
+        assertTrue(error.message.orEmpty().contains("changed"))
+        val disk = assertThrows<IOException> {
+            runBlocking {
+                signedPlan("old").downloadPending(listOf(0), 2, { error("unexpected refresh") }) { _, _ ->
+                    throw IOException("disk")
+                }
+            }
+        }
+        assertEquals("disk", disk.message)
+    }
+
     @Test
     fun `OK mirror accepts only the requested movie and trusted playlist hosts`() {
         assertEquals("52", OkVideoMirror.embedId("https://ok.ru/videoembed/52"))

@@ -1,5 +1,13 @@
 # XianStream Release Notes
 
+## More reliable offline downloads
+
+- Anime4i, DonghuaKai, and DonghuaStream downloads can now reuse completed segments when Dailymotion refreshes its links for the same episode and quality.
+- If a segment fails repeatedly, the app refreshes the playlist once and retries missing segments. It stops if the stream has changed rather than mixing different versions.
+- Concurrent downloads share a connection limit so slower networks have fewer simultaneous requests to handle.
+
+---
+
 ## Faster playback start, skip-marker fixes, and cleanup
 
 - Online videos start sooner by streaming initial bytes straight to the player, keeping read-ahead downloads from competing with startup, recovering from stalled or dropped connections, and canceling unused connections on seek or close.

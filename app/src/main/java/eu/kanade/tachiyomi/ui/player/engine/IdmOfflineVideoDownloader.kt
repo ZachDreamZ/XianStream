@@ -41,6 +41,7 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.min
@@ -117,6 +118,15 @@ class IdmOfflineVideoDownloader(
     private val episodeLocks = ConcurrentHashMap<Long, Mutex>()
     private val diskWriteLock = Any()
     private val episodeQueueSemaphore = Semaphore(MAX_CONCURRENT_EPISODES)
+
+    // All episodes share a connection budget: one slow CDN must not saturate the link.
+    private val hlsRequests = Semaphore(4)
+    private val hlsClient by lazy {
+        cacheManager.videoOkHttpClient.newBuilder()
+            .readTimeout(45, TimeUnit.SECONDS)
+            .callTimeout(120, TimeUnit.SECONDS)
+            .build()
+    }
 
     private val _tasks = MutableStateFlow<Map<Long, OfflineDownloadTask>>(emptyMap())
     val tasks: StateFlow<Map<Long, OfflineDownloadTask>> = _tasks.asStateFlow()
@@ -780,32 +790,23 @@ class IdmOfflineVideoDownloader(
         onProgress: (Int) -> Unit,
         gate: TransferGate,
     ): File = coroutineScope {
-        val plan = OfflineDownloadHelpers.resolveHls(playlistUrl, quality, sourceQuality) {
+        fun resolvePlan() = OfflineDownloadHelpers.resolveHls(playlistUrl, quality, sourceQuality) {
             fetchHlsPlaylist(it, headers, gate)
         }
-        val segments = plan.video.segments + plan.audio?.segments.orEmpty()
-
-        val connections = preferences.idmParallelConnections.get().coerceIn(2, 16)
-        val semaphore = Semaphore(connections)
+        val plan = resolvePlan()
+        val segments = plan.segments
+        val connections = preferences.idmParallelConnections.get().coerceIn(2, 3)
         val downloadedCount = AtomicLong(0L)
         val downloadedBytes = AtomicLong(0L)
         val activeWorkers = AtomicInteger(0)
         val segmentDir = File(epDir, "segments").apply { mkdirs() }
         val identityFile = File(segmentDir, "identity")
-        val trackIdentity = if (plan.audio == null) {
-            plan.video.initSegmentUrl.orEmpty()
-        } else {
-            listOf(plan.video.initSegmentUrl, plan.video.segments.size, plan.audio.initSegmentUrl).joinToString("\n")
-        }
-        val identity = OfflineTransferPolicy.checkpointIdentity(
-            trackIdentity,
-            segments.joinToString("\n") { segment ->
-                "${segment.url} ${segment.sequenceNumber} ${segment.key?.method} ${segment.key?.uri} ${segment.key?.iv?.contentToString()}"
-            },
-        )
+        val identity = plan.checkpointIdentity()
         if (!identityFile.isFile || identityFile.readText() != identity) {
-            segmentDir.listFiles()?.forEach { it.delete() }
-            identityFile.writeText(identity)
+            segmentDir.listFiles()?.forEach {
+                if (!it.delete()) throw IOException("Could not reset HLS checkpoint")
+            }
+            gate.writeAtomically(identityFile, identity.toByteArray())
         }
         val keyCache = ConcurrentHashMap<String, ByteArray>()
         val startMs = System.currentTimeMillis()
@@ -850,27 +851,20 @@ class IdmOfflineVideoDownloader(
         }
 
         try {
-            segments.mapIndexed { idx, segment ->
-                async {
-                    val segFile = segmentFiles[idx]
-                    if (segFile.exists() && segFile.length() > 0L) {
-                        downloadedCount.incrementAndGet()
-                        return@async
-                    }
-                    semaphore.withPermit {
-                        activeWorkers.incrementAndGet()
-                        try {
-                            val rawData = fetchUrlBytesWithRetry(segment.url, headers, gate)
-                            val decrypted = decryptSegmentIfNeeded(segment, rawData, headers, keyCache, gate)
-                            gate.writeAtomically(segFile, decrypted)
-                            downloadedBytes.addAndGet(decrypted.size.toLong())
-                            downloadedCount.incrementAndGet()
-                        } finally {
-                            activeWorkers.decrementAndGet()
-                        }
-                    }
+            val pending = segmentFiles.indices.filter { segmentFiles[it].length() == 0L }
+            downloadedCount.set((segments.size - pending.size).toLong())
+            plan.downloadPending(pending, connections, ::resolvePlan) { idx, segment ->
+                activeWorkers.incrementAndGet()
+                try {
+                    val rawData = fetchUrlBytesWithRetry(segment.url, headers, gate)
+                    val decrypted = decryptSegmentIfNeeded(segment, rawData, headers, keyCache, gate)
+                    gate.writeAtomically(segmentFiles[idx], decrypted)
+                    downloadedBytes.addAndGet(decrypted.size.toLong())
+                    downloadedCount.incrementAndGet()
+                } finally {
+                    activeWorkers.decrementAndGet()
                 }
-            }.awaitAll()
+            }
         } finally {
             reporterJob.cancel()
         }
@@ -1254,40 +1248,48 @@ class IdmOfflineVideoDownloader(
         gate: TransferGate,
         isKey: Boolean = false,
     ): ByteArray {
-        var attempt = 0
-        var lastError: Throwable? = null
-        while (attempt < MAX_RETRIES) {
-            gate.checkNetwork()
-            gate.checkSpace()
+        val request = Request.Builder().url(url)
+        headers?.forEach { (k, v) ->
+            if (!k.equals("Range", ignoreCase = true)) request.header(k, v)
+        }
+        val resource = if (isKey) "key" else "segment"
+        repeat(MAX_RETRIES) { attempt ->
             try {
-                val reqBuilder = Request.Builder().url(url)
-                headers?.forEach { (k, v) ->
-                    if (!k.equals("Range", ignoreCase = true)) reqBuilder.header(k, v)
-                }
-                val call = cacheManager.videoOkHttpClient.newCall(reqBuilder.build())
-                val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
-                    if (cause != null) call.cancel()
-                }
-                try {
-                    call.execute().use { resp ->
-                        if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-                        val limit = if (isKey) 16L else 64L * 1024L * 1024L
-                        val data = gate.readBytes(resp.body.byteStream(), limit)
-                        if (!isKey) OfflineDownloadHelpers.requireHlsMediaPayload(resp.header("Content-Type"), data)
-                        return data
+                return hlsRequests.withPermit {
+                    currentCoroutineContext().ensureActive()
+                    gate.checkNetwork()
+                    gate.checkSpace()
+                    val call = hlsClient.newCall(request.build())
+                    val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+                        if (cause != null) call.cancel()
                     }
-                } finally {
-                    cancelHandle.dispose()
+                    try {
+                        call.execute().use { resp ->
+                            if (!resp.isSuccessful) throw HlsHttpError(resp.code)
+                            val limit = if (isKey) 16L else 64L * 1024L * 1024L
+                            val data = gate.readBytes(resp.body.byteStream(), limit)
+                            if (!isKey) OfflineDownloadHelpers.requireHlsMediaPayload(resp.header("Content-Type"), data)
+                            data
+                        }
+                    } finally {
+                        cancelHandle.dispose()
+                    }
                 }
-            } catch (t: Throwable) {
-                if (t is CancellationException || t is OfflineTransferPaused) throw t
-                lastError = t
-                attempt++
-                if (attempt < MAX_RETRIES) delay(250L * (1L shl attempt))
+            } catch (e: IOException) {
+                if (e is OfflineTransferPaused) throw e
+                currentCoroutineContext().ensureActive()
+                val code = (e as? HlsHttpError)?.code
+                if (attempt == MAX_RETRIES - 1 || code in listOf(401, 403, 404, 410)) {
+                    val reason = if (code != null) "HTTP $code" else e.javaClass.simpleName
+                    throw HlsFetchFailure("Failed to download HLS $resource ($reason)", e)
+                }
+                delay((if (code == 429) 3000L else 1000L) shl attempt)
             }
         }
-        throw IOException(if (isKey) "Failed to download HLS key" else "Failed to download HLS segment", lastError)
+        error("Unreachable")
     }
+
+    private class HlsHttpError(val code: Int) : IOException("HTTP $code")
 
     private fun fetchHlsPlaylist(
         playlistUrl: String,
