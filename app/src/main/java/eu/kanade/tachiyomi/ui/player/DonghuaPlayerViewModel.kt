@@ -180,7 +180,9 @@ class DonghuaPlayerViewModel(
         }
     }
 
-    fun downloadCurrentEpisodeOffline() {
+    suspend fun availableDownloadQualities() = offlineDownloader.availableQualities(_state.value.videos)
+
+    fun downloadCurrentEpisodeOffline(quality: Int?) {
         val donghua = _state.value.donghua ?: return
         val episode = _state.value.currentEpisode ?: return
         val activeVideo = _state.value.activeVideo ?: return
@@ -192,6 +194,7 @@ class DonghuaPlayerViewModel(
             episodeName = episode.name,
             video = activeVideo,
             fallbackVideos = fallbacks,
+            quality = quality,
         )
     }
 

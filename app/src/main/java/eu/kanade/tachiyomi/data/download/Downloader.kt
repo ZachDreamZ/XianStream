@@ -357,7 +357,12 @@ class Downloader(
      * @param autoStart whether to start the downloader after enqueing the chapters.
      * @return true if the downloader should be started.
      */
-    suspend fun queueChapters(manga: Manga, chapters: List<Chapter>, autoStart: Boolean): Boolean {
+    suspend fun queueChapters(
+        manga: Manga,
+        chapters: List<Chapter>,
+        autoStart: Boolean,
+        videoQuality: Int? = null,
+    ): Boolean {
         if (chapters.isEmpty()) return false
 
         val source = sourceManager.get(manga.source) as? HttpSource ?: return false
@@ -375,7 +380,7 @@ class Downloader(
                 // Filter out those already enqueued.
                 .filter { it.id !in queuedChapterIds }
                 // Create a download for each one.
-                .map { Download(source, manga, it) }
+                .map { Download(source, manga, it, videoQuality) }
                 .toList()
         }
 
@@ -562,6 +567,7 @@ class Downloader(
                 donghuaTitle = download.manga.title,
                 episodeName = download.chapter.name,
                 videos = videos,
+                quality = download.videoQuality,
                 onProgress = { pct ->
                     progressPage.progress = pct.coerceIn(0, 100)
                     notifier.onProgressChange(download)

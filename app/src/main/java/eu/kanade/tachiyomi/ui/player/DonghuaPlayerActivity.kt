@@ -205,6 +205,17 @@ class DonghuaPlayerActivity : BaseActivity() {
             TachiyomiTheme {
                 val state by viewModel.state.collectAsState()
                 val offlineTasks by viewModel.offlineTasks.collectAsState()
+                var showDownloadQuality by remember(state.currentEpisode?.id) { mutableStateOf(false) }
+                if (showDownloadQuality) {
+                    OfflineQualityDialog(
+                        loadQualities = viewModel::availableDownloadQualities,
+                        onSelect = { quality ->
+                            showDownloadQuality = false
+                            viewModel.downloadCurrentEpisodeOffline(quality)
+                        },
+                        onDismiss = { showDownloadQuality = false },
+                    )
+                }
                 DonghuaPlayerScreen(
                     state = state,
                     offlineTasks = offlineTasks,
@@ -236,7 +247,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                     },
                     onSelectQuality = { idx, posMs -> viewModel.selectVideoQuality(idx, posMs) },
                     onSelectSpeed = { viewModel.setPlaybackSpeed(it) },
-                    onDownloadOffline = { viewModel.downloadCurrentEpisodeOffline() },
+                    onDownloadOffline = { showDownloadQuality = true },
                     onPauseOfflineDownload = { viewModel.pauseCurrentEpisodeDownload() },
                     onPlayerCreated = { exoPlayer = it },
                     onPersistProgress = { pos, dur -> viewModel.saveWatchProgress(pos, dur) },

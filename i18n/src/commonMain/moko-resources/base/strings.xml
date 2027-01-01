@@ -79,6 +79,10 @@
     <string name="action_mark_as_unread">Mark as unwatched</string>
     <string name="action_mark_previous_as_read">Mark previous as watched</string>
     <string name="action_download">Download</string>
+    <string name="offline_download_quality">Download quality</string>
+    <string name="offline_best_available">Best available</string>
+    <string name="offline_checking_qualities">Checking available qualities…</string>
+    <string name="offline_qualities_unavailable">No individual qualities were listed for this episode.</string>
     <string name="action_bookmark">Bookmark episode</string>
     <string name="action_remove_bookmark">Unbookmark episode</string>
     <string name="action_delete">Delete</string>

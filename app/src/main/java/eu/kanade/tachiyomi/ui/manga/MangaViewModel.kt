@@ -46,6 +46,7 @@ import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.VideoSource
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.util.chapter.getNextUnread
@@ -689,6 +690,27 @@ class MangaViewModel(
         chapters: List<Chapter>,
         startNow: Boolean,
     ) {
+        val chapter = chapters.singleOrNull()
+        if (!startNow && chapter != null && successState?.source is VideoSource &&
+            downloadManager.getQueuedDownloadOrNull(chapter.id) == null
+        ) {
+            dialog.value = Dialog.DownloadQuality(chapter)
+            return
+        }
+        enqueueDownload(chapters, startNow)
+    }
+
+    suspend fun availableDownloadQualities(chapter: Chapter): List<Int> {
+        val source = successState?.source as? VideoSource ?: return emptyList()
+        return downloadManager.availableVideoQualities(source, chapter)
+    }
+
+    fun selectDownloadQuality(chapter: Chapter, quality: Int?) {
+        dismissDialog()
+        enqueueDownload(listOf(chapter), startNow = false, videoQuality = quality)
+    }
+
+    private fun enqueueDownload(chapters: List<Chapter>, startNow: Boolean, videoQuality: Int? = null) {
         if (successState == null) return
         val startNowId = if (startNow) chapters.singleOrNull()?.id ?: return else null
 
@@ -698,7 +720,7 @@ class MangaViewModel(
                 if (startNowId != null) {
                     downloadManager.startDownloadNow(startNowId)
                 } else {
-                    downloadChapters(chapters)
+                    downloadChapters(chapters, videoQuality)
                 }
             }.join()
             if (startNowId == null) toggleAllSelection(false)
@@ -842,9 +864,9 @@ class MangaViewModel(
      * Downloads the given list of chapters with the manager.
      * @param chapters the list of chapters to download.
      */
-    private suspend fun downloadChapters(chapters: List<Chapter>) {
+    private suspend fun downloadChapters(chapters: List<Chapter>, videoQuality: Int? = null) {
         val manga = successState?.manga ?: return
-        downloadManager.downloadChapters(manga, chapters)
+        downloadManager.downloadChapters(manga, chapters, videoQuality = videoQuality)
     }
 
     /**
@@ -1061,6 +1083,7 @@ class MangaViewModel(
             val initialSelection: List<CheckboxState<Category>>,
         ) : Dialog
         data class DeleteChapters(val chapters: List<Chapter>) : Dialog
+        data class DownloadQuality(val chapter: Chapter) : Dialog
         data class DuplicateManga(val manga: Manga, val duplicates: List<MangaWithChapterCount>) : Dialog
         data class Migrate(val target: Manga, val current: Manga) : Dialog
         data class SetFetchInterval(val manga: Manga) : Dialog

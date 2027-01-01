@@ -4,8 +4,10 @@ import android.content.Context
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
+import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.VideoSource
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.player.engine.IdmOfflineVideoDownloader
@@ -144,11 +146,21 @@ class DownloadManager(
      * @param chapters the list of chapters to enqueue.
      * @param autoStart whether to start the downloader after enqueing the chapters.
      */
-    suspend fun downloadChapters(manga: Manga, chapters: List<Chapter>, autoStart: Boolean = true) {
-        if (downloader.queueChapters(manga, chapters, autoStart)) {
+    suspend fun downloadChapters(
+        manga: Manga,
+        chapters: List<Chapter>,
+        autoStart: Boolean = true,
+        videoQuality: Int? = null,
+    ) {
+        if (downloader.queueChapters(manga, chapters, autoStart, videoQuality)) {
             startDownloads()
         }
     }
+
+    suspend fun availableVideoQualities(source: VideoSource, chapter: Chapter): List<Int> =
+        withContext(Dispatchers.IO) {
+            offlineDownloader.availableQualities(source.getVideoList(chapter.toSChapter()))
+        }
 
     /**
      * Tells the downloader to enqueue the given list of downloads at the start of the queue.

@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.ui.player.engine
 
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
@@ -17,6 +18,15 @@ data class HlsSegment(
     val url: String,
     val sequenceNumber: Long,
     val key: HlsEncryptionKey? = null,
+)
+
+private data class HlsVariant(val url: String, val audioUrl: String?)
+
+private data class HlsStream(val url: String, val quality: Int?, val bandwidth: Long, val audioGroup: String?)
+
+internal data class HlsDownloadPlan(
+    val video: ParsedHlsMediaPlaylist,
+    val audio: ParsedHlsMediaPlaylist? = null,
 )
 
 data class ParsedHlsMediaPlaylist(
@@ -36,7 +46,7 @@ object OfflineDownloadHelpers {
     val VIDEO_EXTENSIONS: Set<String> = setOf("mp4", "mkv", "webm", "mov", "m4v", "ts", "avi")
     val SUBTITLE_EXTENSIONS: Set<String> = setOf("srt", "vtt", "ass", "ssa")
 
-    private val BANDWIDTH_REGEX = Regex("""BANDWIDTH=(\d+)""")
+    private val ATTRIBUTE_REGEX = Regex("""(?:^|,)[ \t]*([A-Z0-9-]+)=("[^"]*"|[^,]*)""")
     private val METHOD_REGEX = Regex("""METHOD=([A-Za-z0-9-]+)""")
     private val URI_REGEX = Regex("""URI="([^"]+)"""")
     private val IV_REGEX = Regex("""IV=0[xX]([0-9a-fA-F]+)""")
@@ -85,6 +95,19 @@ object OfflineDownloadHelpers {
         return null
     }
 
+    /** Check before checkpointing: a CDN can return an error page with HTTP 200. */
+    fun requireHlsMediaPayload(contentType: String?, data: ByteArray) {
+        if (data.isEmpty()) throw IOException("Empty HLS segment")
+        val head = data.copyOf(minOf(data.size, 128))
+        if (isHlsPlaylist("", contentType, head)) throw IOException("Expected an HLS segment, got a playlist")
+        // Some hosts label binary segments as text/plain.
+        val type = contentType?.takeUnless {
+            it.startsWith("text/plain", ignoreCase = true) &&
+                head.any { byte -> byte.toInt() !in 32..126 && byte.toInt() !in listOf(9, 10, 13) }
+        }
+        isRejectedNonMediaPayload(type, head)?.let { throw IOException(it) }
+    }
+
     /**
      * Verifies that a local file is a real, non-empty, non-corrupt video file
      * (rejects `.part` files, 0-byte or tiny files, HTML error pages, and saved `.m3u8` text).
@@ -124,23 +147,86 @@ object OfflineDownloadHelpers {
         return ((remaining / ratePerMs) / 1000.0).toLong().coerceAtLeast(0L)
     }
 
-    fun pickBestVariantUrl(masterPlaylistUrl: String, playlistText: String): String? {
-        val lines = playlistText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-        if (lines.none { it.startsWith("#EXT-X-STREAM-INF") }) return null
-        var bestBw = -1L
-        var bestUrl: String? = null
-        for (i in lines.indices) {
-            val line = lines[i]
-            if (line.startsWith("#EXT-X-STREAM-INF")) {
-                val bw = BANDWIDTH_REGEX.find(line)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
-                val next = lines.getOrNull(i + 1)
-                if (next != null && !next.startsWith("#") && bw >= bestBw) {
-                    bestBw = bw
-                    bestUrl = resolveRelativeUrl(masterPlaylistUrl, next)
-                }
-            }
+    private fun attributes(line: String): Map<String, String> =
+        ATTRIBUTE_REGEX.findAll(line.substringAfter(':')).associate {
+            it.groupValues[1] to it.groupValues[2].removeSurrounding("\"")
         }
-        return bestUrl
+
+    private val qualityPattern = Regex("""(?i)\b(\d{3,4})p\b""")
+
+    internal fun sourceQuality(label: String): Int? =
+        qualityPattern.findAll(label).lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
+
+    private fun hlsLines(text: String): List<String> {
+        val lines = text.removePrefix("\uFEFF").lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        if (lines.firstOrNull() != "#EXTM3U") throw IOException("Invalid HLS playlist")
+        return lines
+    }
+
+    private fun streams(masterUrl: String, lines: List<String>): List<HlsStream> =
+        lines.indices.filter { lines[it].startsWith("#EXT-X-STREAM-INF:") }
+            .mapNotNull { index ->
+                val next = lines.getOrNull(index + 1)?.takeUnless { it.startsWith('#') } ?: return@mapNotNull null
+                val url = resolveRelativeUrl(masterUrl, next) ?: return@mapNotNull null
+                val attrs = attributes(lines[index])
+                // Widescreen encodes can have a cropped height (e.g. 1280x536 is marketed as 720p).
+                val tier = attrs["NAME"]?.removeSuffix("p")?.toIntOrNull()?.takeIf { it in 100..9999 }
+                    ?: attrs["RESOLUTION"]?.substringAfter('x', "")?.toIntOrNull()?.takeIf { it > 0 }
+                HlsStream(url, tier, attrs["BANDWIDTH"]?.toLongOrNull() ?: 0L, attrs["AUDIO"])
+            }
+
+    internal fun hlsQualities(masterUrl: String, text: String): List<Int> =
+        streams(masterUrl, hlsLines(text)).mapNotNull { it.quality }.distinct().sortedDescending()
+
+    private fun pickVariant(masterUrl: String, lines: List<String>, quality: Int?): HlsVariant? {
+        val variants = streams(masterUrl, lines)
+        if (variants.isEmpty()) return null
+        val best = variants.filter { quality == null || it.quality == quality }
+            .maxByOrNull { it.bandwidth } ?: throw IOException("${quality}p is unavailable on this stream")
+        val group = best.audioGroup ?: return HlsVariant(best.url, null)
+        val rendition = lines.asSequence().filter { it.startsWith("#EXT-X-MEDIA:") }
+            .map(::attributes)
+            .filter { it["TYPE"] == "AUDIO" && it["GROUP-ID"] == group }
+            .maxByOrNull {
+                when {
+                    it["DEFAULT"] == "YES" -> 2
+                    it["AUTOSELECT"] == "YES" -> 1
+                    else -> 0
+                }
+            } ?: throw IOException("Missing audio group in HLS playlist")
+        // A rendition without a URI is already carried by the selected variant.
+        val audio = rendition["URI"]?.let {
+            if (it.isBlank()) throw IOException("Empty HLS audio URL")
+            resolveRelativeUrl(masterUrl, it) ?: throw IOException("Invalid HLS audio URL")
+        }
+        return HlsVariant(best.url, audio)
+    }
+
+    internal fun resolveHls(
+        playlistUrl: String,
+        quality: Int? = null,
+        sourceQuality: Int? = null,
+        fetch: (String) -> Pair<String, String>,
+    ): HlsDownloadPlan {
+        fun resolve(url: String, depth: Int, audioOnly: Boolean): HlsDownloadPlan {
+            if (depth >= 4) throw IOException("Too many nested HLS playlists")
+            val (effectiveUrl, text) = fetch(url)
+            val lines = hlsLines(text)
+            val variant = pickVariant(effectiveUrl, lines, quality.takeIf { depth == 0 })
+            if (variant == null) {
+                if (depth == 0 && quality != null && sourceQuality != quality) {
+                    throw IOException("${quality}p is unavailable on this stream")
+                }
+                val media = parseMediaPlaylist(effectiveUrl, text.removePrefix("\uFEFF"))
+                if (media.segments.isEmpty()) throw IOException("Empty HLS media playlist")
+                return HlsDownloadPlan(media)
+            }
+            val selected = resolve(variant.url, depth + 1, audioOnly)
+            if (audioOnly || selected.audio != null || variant.audioUrl == null) return selected
+            return selected.copy(audio = resolve(variant.audioUrl, depth + 1, true).video)
+        }
+
+        return resolve(playlistUrl, 0, false)
     }
 
     fun parseMediaPlaylist(playlistUrl: String, playlistText: String): ParsedHlsMediaPlaylist {

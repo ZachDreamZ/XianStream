@@ -169,6 +169,29 @@ class IdmOfflineVideoDownloader(
 
     fun isDownloaded(episodeId: Long): Boolean = getDownloadedVideo(episodeId) != null
 
+    /** Inspect master playlists only. Keep the master URL for the download so its audio group isn't lost. */
+    suspend fun availableQualities(videos: List<Video>): List<Int> = coroutineScope {
+        val explicit = videos.mapNotNull { OfflineDownloadHelpers.sourceQuality(it.quality) }
+        val adaptive = videos.distinctBy { it.videoUrl ?: it.url }.filter {
+            it.quality.contains("HLS", ignoreCase = true) ||
+                OfflineDownloadHelpers.isHlsPlaylist(it.videoUrl ?: it.url, null, byteArrayOf())
+        }.take(4).map { video ->
+            async(Dispatchers.IO) {
+                try {
+                    val (url, text) = fetchHlsPlaylist(
+                        video.videoUrl ?: video.url,
+                        video.headers,
+                        TransferGate(offlineRootDir, automatic = false),
+                    )
+                    OfflineDownloadHelpers.hlsQualities(url, text)
+                } catch (_: IOException) {
+                    emptyList()
+                }
+            }
+        }.awaitAll().flatten()
+        (explicit + adaptive).distinct().sortedDescending()
+    }
+
     @Synchronized
     fun startDownload(
         episodeId: Long,
@@ -177,6 +200,7 @@ class IdmOfflineVideoDownloader(
         video: Video,
         fallbackVideos: List<Video> = emptyList(),
         automatic: Boolean = false,
+        quality: Int? = null,
     ) {
         if (activeJobs.containsKey(episodeId)) return
         if (isDownloaded(episodeId)) {
@@ -218,6 +242,7 @@ class IdmOfflineVideoDownloader(
                         episodeName = episodeName,
                         videos = candidates,
                         automatic = automatic,
+                        quality = quality,
                     )
                 } catch (_: CancellationException) {
                     // Status already updated to PAUSED inside downloadEpisodeBlocking
@@ -253,8 +278,9 @@ class IdmOfflineVideoDownloader(
         videos: List<Video>,
         onProgress: (Int) -> Unit = {},
         automatic: Boolean = false,
+        quality: Int? = null,
     ): File = episodeLocks.computeIfAbsent(episodeId) { Mutex() }.withLock {
-        downloadEpisodeLocked(episodeId, donghuaTitle, episodeName, videos, onProgress, automatic)
+        downloadEpisodeLocked(episodeId, donghuaTitle, episodeName, videos, onProgress, automatic, quality)
     }
 
     private suspend fun downloadEpisodeLocked(
@@ -264,6 +290,7 @@ class IdmOfflineVideoDownloader(
         videos: List<Video>,
         onProgress: (Int) -> Unit,
         automatic: Boolean,
+        quality: Int?,
     ): File {
         if (videos.isEmpty()) {
             throw IOException("No playable video stream available for $episodeName")
@@ -317,6 +344,8 @@ class IdmOfflineVideoDownloader(
             for (candidate in videos) {
                 currentCoroutineContext().ensureActive()
                 gate.checkNetwork()
+                val sourceQuality = OfflineDownloadHelpers.sourceQuality(candidate.quality)
+                if (quality != null && sourceQuality != null && sourceQuality != quality) continue
                 val rawUrl = (candidate.videoUrl ?: candidate.url).trim()
                 if (rawUrl.isBlank()) continue
                 try {
@@ -337,6 +366,8 @@ class IdmOfflineVideoDownloader(
                         episodeName = episodeName,
                         url = resolvedUrl,
                         headers = resolvedHeaders,
+                        quality = quality,
+                        sourceQuality = sourceQuality,
                         epDir = epDir,
                         onProgress = onProgress,
                         gate = gate,
@@ -424,6 +455,8 @@ class IdmOfflineVideoDownloader(
         episodeName: String,
         url: String,
         headers: Headers?,
+        quality: Int?,
+        sourceQuality: Int?,
         epDir: File,
         onProgress: (Int) -> Unit,
         gate: TransferGate,
@@ -435,6 +468,8 @@ class IdmOfflineVideoDownloader(
                 donghuaTitle = donghuaTitle,
                 episodeName = episodeName,
                 playlistUrl = url,
+                quality = quality,
+                sourceQuality = sourceQuality,
                 headers = headers,
                 epDir = epDir,
                 onProgress = onProgress,
@@ -442,6 +477,7 @@ class IdmOfflineVideoDownloader(
             )
         }
         probe.rejectionReason?.let { throw IOException(it) }
+        if (quality != null && sourceQuality != quality) throw IOException("${quality}p is unavailable on this stream")
         return downloadDirectIdmOffline(
             episodeId = episodeId,
             donghuaTitle = donghuaTitle,
@@ -706,14 +742,17 @@ class IdmOfflineVideoDownloader(
         donghuaTitle: String,
         episodeName: String,
         playlistUrl: String,
+        quality: Int?,
+        sourceQuality: Int?,
         headers: Headers?,
         epDir: File,
         onProgress: (Int) -> Unit,
         gate: TransferGate,
     ): File = coroutineScope {
-        val parsed = resolveHighestQualityHlsPlaylist(playlistUrl, headers, gate)
-        val segments = parsed.segments
-        if (segments.isEmpty()) throw IOException("No HLS segments found for offline download")
+        val plan = OfflineDownloadHelpers.resolveHls(playlistUrl, quality, sourceQuality) {
+            fetchHlsPlaylist(it, headers, gate)
+        }
+        val segments = plan.video.segments + plan.audio?.segments.orEmpty()
 
         val connections = preferences.idmParallelConnections.get().coerceIn(2, 16)
         val semaphore = Semaphore(connections)
@@ -722,9 +761,14 @@ class IdmOfflineVideoDownloader(
         val activeWorkers = AtomicInteger(0)
         val segmentDir = File(epDir, "segments").apply { mkdirs() }
         val identityFile = File(segmentDir, "identity")
+        val trackIdentity = if (plan.audio == null) {
+            plan.video.initSegmentUrl.orEmpty()
+        } else {
+            listOf(plan.video.initSegmentUrl, plan.video.segments.size, plan.audio.initSegmentUrl).joinToString("\n")
+        }
         val identity = OfflineTransferPolicy.checkpointIdentity(
-            parsed.initSegmentUrl.orEmpty(),
-            parsed.segments.joinToString("\n") { segment ->
+            trackIdentity,
+            segments.joinToString("\n") { segment ->
                 "${segment.url} ${segment.sequenceNumber} ${segment.key?.method} ${segment.key?.uri} ${segment.key?.iv?.contentToString()}"
             },
         )
@@ -735,16 +779,17 @@ class IdmOfflineVideoDownloader(
         val keyCache = ConcurrentHashMap<String, ByteArray>()
         val startMs = System.currentTimeMillis()
 
-        // Download fMP4 initialization segment (#EXT-X-MAP) if present
-        val initFile = parsed.initSegmentUrl?.let { initUrl ->
-            val file = File(segmentDir, "init.mp4")
-            if (!file.exists() || file.length() == 0L) {
-                val initBytes = fetchUrlBytesWithRetry(initUrl, headers, gate)
-                gate.writeAtomically(file, initBytes)
+        suspend fun fetchInit(url: String?, name: String): File? = url?.let { initUrl ->
+            val file = File(segmentDir, name)
+            if (file.length() == 0L) {
+                gate.writeAtomically(file, fetchUrlBytesWithRetry(initUrl, headers, gate))
             }
             file
         }
 
+        val videoInit = fetchInit(plan.video.initSegmentUrl, "init.mp4")
+        val audioInit = fetchInit(plan.audio?.initSegmentUrl, "audio-init.mp4")
+        val segmentFiles = segments.indices.map { File(segmentDir, String.format(Locale.US, "%06d.seg", it)) }
         val reporterJob = launch {
             var lastBytes = 0L
             var peakSpeed = 0L
@@ -776,7 +821,7 @@ class IdmOfflineVideoDownloader(
         try {
             segments.mapIndexed { idx, segment ->
                 async {
-                    val segFile = File(segmentDir, String.format(Locale.US, "%06d.seg", idx))
+                    val segFile = segmentFiles[idx]
                     if (segFile.exists() && segFile.length() > 0L) {
                         downloadedCount.incrementAndGet()
                         return@async
@@ -799,29 +844,30 @@ class IdmOfflineVideoDownloader(
             reporterJob.cancel()
         }
 
-        // Merge init segment (if fMP4) + all segments atomically into .part -> final file
-        val outExt = if (initFile != null) "mp4" else "ts"
+        val outExt = if (videoInit != null || plan.audio != null) "mp4" else "ts"
         val partFile = File(epDir, "episode.$outExt.part")
         val finalFile = File(epDir, "episode.$outExt")
         try {
             partFile.delete()
-            val mergeBytes = (initFile?.length() ?: 0L) + segments.indices.sumOf { idx ->
-                File(segmentDir, String.format(Locale.US, "%06d.seg", idx)).length()
-            }
-            gate.checkSpace(mergeBytes)
-            partFile.outputStream().buffered(256 * 1024).use { out ->
-                if (initFile != null && initFile.exists()) {
-                    gate.write(initFile.length()) { initFile.inputStream().use { it.copyTo(out) } }
+            val videoFiles = listOfNotNull(videoInit) + segmentFiles.take(plan.video.segments.size)
+            val audioFiles = listOfNotNull(audioInit) + segmentFiles.drop(plan.video.segments.size)
+            val mergeBytes = videoFiles.sumOf { it.length() } + audioFiles.sumOf { it.length() }
+            if (plan.audio != null) {
+                val mergeContext = currentCoroutineContext()
+                gate.write(mergeBytes) {
+                    OfflineTrackMuxer.merge(videoFiles, audioFiles, partFile) { mergeContext.ensureActive() }
                 }
-                for (idx in segments.indices) {
-                    currentCoroutineContext().ensureActive()
-                    val segFile = File(segmentDir, String.format(Locale.US, "%06d.seg", idx))
-                    if (!segFile.exists() || segFile.length() == 0L) {
-                        throw IOException("Missing HLS segment $idx during merge")
+            } else {
+                gate.checkSpace(mergeBytes)
+                partFile.outputStream().buffered(256 * 1024).use { out ->
+                    videoFiles.forEachIndexed { idx, file ->
+                        currentCoroutineContext().ensureActive()
+                        if (file.length() == 0L) throw IOException("Missing HLS segment $idx during merge")
+                        gate.write(file.length()) { file.inputStream().use { it.copyTo(out) } }
                     }
-                    gate.write(segFile.length()) { segFile.inputStream().use { it.copyTo(out) } }
                 }
             }
+            currentCoroutineContext().ensureActive()
             if (partFile.length() < OfflineDownloadHelpers.MIN_VALID_VIDEO_BYTES) {
                 throw IOException("Merged HLS video is too small (${partFile.length()} bytes)")
             }
@@ -851,7 +897,7 @@ class IdmOfflineVideoDownloader(
         }
         val keyUri = key.uri ?: throw IOException("Missing AES-128 key URI in HLS playlist")
         val keyBytes =
-            keyCache[keyUri] ?: fetchUrlBytesWithRetry(keyUri, headers, gate, maxBytes = 16L).also { fetched ->
+            keyCache[keyUri] ?: fetchUrlBytesWithRetry(keyUri, headers, gate, isKey = true).also { fetched ->
                 if (fetched.size != 16) {
                     throw IOException("Invalid AES-128 key length (${fetched.size} bytes)")
                 }
@@ -1175,7 +1221,7 @@ class IdmOfflineVideoDownloader(
         url: String,
         headers: Headers?,
         gate: TransferGate,
-        maxBytes: Long = 64L * 1024L * 1024L,
+        isKey: Boolean = false,
     ): ByteArray {
         var attempt = 0
         var lastError: Throwable? = null
@@ -1193,8 +1239,11 @@ class IdmOfflineVideoDownloader(
                 }
                 try {
                     call.execute().use { resp ->
-                        if (resp.isSuccessful) return gate.readBytes(resp.body.byteStream(), maxBytes)
-                        throw IOException("HTTP ${resp.code}")
+                        if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                        val limit = if (isKey) 16L else 64L * 1024L * 1024L
+                        val data = gate.readBytes(resp.body.byteStream(), limit)
+                        if (!isKey) OfflineDownloadHelpers.requireHlsMediaPayload(resp.header("Content-Type"), data)
+                        return data
                     }
                 } finally {
                     cancelHandle.dispose()
@@ -1206,36 +1255,24 @@ class IdmOfflineVideoDownloader(
                 if (attempt < MAX_RETRIES) delay(250L * (1L shl attempt))
             }
         }
-        throw IOException("Failed segment $url", lastError)
+        throw IOException(if (isKey) "Failed to download HLS key" else "Failed to download HLS segment", lastError)
     }
 
-    private fun resolveHighestQualityHlsPlaylist(
+    private fun fetchHlsPlaylist(
         playlistUrl: String,
         headers: Headers?,
         gate: TransferGate,
-        depth: Int = 0,
-    ): ParsedHlsMediaPlaylist {
+    ): Pair<String, String> {
         gate.checkNetwork()
-        if (depth >= 4) return ParsedHlsMediaPlaylist(emptyList())
         val reqBuilder = Request.Builder().url(playlistUrl)
         headers?.forEach { (k, v) ->
             if (!k.equals("Range", ignoreCase = true)) reqBuilder.header(k, v)
         }
-        val text = cacheManager.videoOkHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
-            if (resp.isSuccessful) {
-                gate.readBytes(
-                    resp.body.byteStream(),
-                    4L * 1024L * 1024L,
-                ).toString(Charsets.UTF_8)
-            } else {
-                return ParsedHlsMediaPlaylist(emptyList())
-            }
+        return cacheManager.videoOkHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("HLS playlist HTTP ${resp.code}")
+            val text = gate.readBytes(resp.body.byteStream(), 4L * 1024L * 1024L).toString(Charsets.UTF_8)
+            resp.request.url.toString() to text
         }
-        val bestVariant = OfflineDownloadHelpers.pickBestVariantUrl(playlistUrl, text)
-        if (bestVariant != null) {
-            return resolveHighestQualityHlsPlaylist(bestVariant, headers, gate, depth + 1)
-        }
-        return OfflineDownloadHelpers.parseMediaPlaylist(playlistUrl, text)
     }
 
     private inner class TransferGate(

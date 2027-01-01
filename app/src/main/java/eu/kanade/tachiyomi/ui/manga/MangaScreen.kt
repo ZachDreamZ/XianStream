@@ -39,6 +39,7 @@ import eu.kanade.tachiyomi.source.isLocalOrStub
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSearchEvent
 import eu.kanade.tachiyomi.ui.home.TabEvent
+import eu.kanade.tachiyomi.ui.player.OfflineQualityDialog
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import eu.kanade.tachiyomi.util.system.launchOrToast
@@ -184,6 +185,11 @@ fun MangaScreen(
     val onDismissRequest = { viewModel.dismissDialog() }
     when (val dialog = successState.dialog) {
         null -> {}
+        is MangaViewModel.Dialog.DownloadQuality -> OfflineQualityDialog(
+            loadQualities = { viewModel.availableDownloadQualities(dialog.chapter) },
+            onSelect = { viewModel.selectDownloadQuality(dialog.chapter, it) },
+            onDismiss = onDismissRequest,
+        )
         MangaViewModel.Dialog.RemoveFromLibrary -> {
             RemoveMangaDialog(
                 onDismissRequest = onDismissRequest,

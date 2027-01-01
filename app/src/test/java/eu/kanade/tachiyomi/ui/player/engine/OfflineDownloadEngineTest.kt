@@ -7,8 +7,10 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.io.IOException
 import java.nio.file.Path
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
@@ -117,7 +119,20 @@ class OfflineDownloadEngineTest {
     }
 
     @Test
-    fun `pickBestVariantUrl selects highest bandwidth variant and resolves relative URLs`() {
+    fun `HLS rejects error responses before caching but tolerates mislabeled binary segments`() {
+        for (payload in listOf("", "  <html>blocked", "{\"error\":403}", "#EXTM3U\n#EXTINF:1")) {
+            assertThrows<IOException> {
+                OfflineDownloadHelpers.requireHlsMediaPayload("application/octet-stream", payload.toByteArray())
+            }
+        }
+        assertThrows<IOException> {
+            OfflineDownloadHelpers.requireHlsMediaPayload("text/plain", "Access denied".toByteArray())
+        }
+        OfflineDownloadHelpers.requireHlsMediaPayload("text/plain", byteArrayOf(0x47, 0x40, 0, 0x10))
+    }
+
+    @Test
+    fun `resolveHls selects highest bandwidth variant and resolves relative URLs`() {
         val master = """
             #EXTM3U
             #EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=1280x720
@@ -128,11 +143,98 @@ class OfflineDownloadEngineTest {
             480p/index.m3u8
         """.trimIndent()
 
-        val best = OfflineDownloadHelpers.pickBestVariantUrl(
-            masterPlaylistUrl = "https://cdn.example.com/donghua/ep12/master.m3u8",
-            playlistText = master,
-        )
-        assertEquals("https://cdn.example.com/donghua/ep12/1080p60/index.m3u8", best)
+        val url = "https://cdn.example.com/donghua/ep12/master.m3u8"
+        val plan = OfflineDownloadHelpers.resolveHls(url) { request ->
+            request to if (request == url) master else "#EXTM3U\nseg.ts"
+        }
+        assertEquals("https://cdn.example.com/donghua/ep12/1080p60/seg.ts", plan.video.segments.single().url)
+        assertNull(plan.audio)
+    }
+
+    @Test
+    fun `download options use the source tiers and the requested rendition keeps its own audio`() {
+        val url = "https://cdn.example/master.m3u8"
+        val master = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="low",DEFAULT=YES,URI="low-audio.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=100,RESOLUTION=1280x536,NAME="720",AUDIO="low"
+            low.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=400,RESOLUTION=1920x1080
+            high.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=200,RESOLUTION=1280x720,AUDIO="low"
+            better.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=40
+            unknown.m3u8
+        """.trimIndent()
+        assertEquals(listOf(1080, 720), OfflineDownloadHelpers.hlsQualities(url, master))
+        val plan = OfflineDownloadHelpers.resolveHls(url, quality = 720) { request ->
+            request to if (request == url) master else "#EXTM3U\n#EXTINF:1,\n${request.removeSuffix(".m3u8")}.ts"
+        }
+        assertEquals("https://cdn.example/better.ts", plan.video.segments.single().url)
+        assertEquals("https://cdn.example/low-audio.ts", plan.audio?.segments?.single()?.url)
+        assertThrows<IOException> {
+            OfflineDownloadHelpers.resolveHls(url, quality = 480) { it to master }
+        }
+    }
+
+    @Test
+    fun `unlabelled media cannot silently replace a selected quality`() {
+        val url = "https://cdn.example/media.m3u8"
+        val media = "#EXTM3U\n#EXTINF:1,\nvideo.ts"
+        assertNull(OfflineDownloadHelpers.sourceQuality("Mirror 1080 • Auto HLS"))
+        assertEquals(720, OfflineDownloadHelpers.sourceQuality("Mirror 1 • 720p MP4"))
+        assertTrue(OfflineDownloadHelpers.hlsQualities(url, media).isEmpty())
+        assertThrows<IOException> {
+            OfflineDownloadHelpers.resolveHls(url, quality = 720) { it to media }
+        }
+        val plan = OfflineDownloadHelpers.resolveHls(url, quality = 720, sourceQuality = 720) { it to media }
+        assertEquals(1, plan.video.segments.size)
+    }
+
+    @Test
+    fun `resolveHls follows redirects and pairs the selected quality with its default audio`() {
+        val master = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="low",DEFAULT=YES,URI="low.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="high",AUTOSELECT=YES,URI="alt.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="high",NAME="Main, English",DEFAULT=YES,URI="audio.m3u8?sig=a,b"
+            #EXT-X-STREAM-INF:BANDWIDTH=100,AUDIO="low"
+            low-video.m3u8
+            #EXT-X-STREAM-INF:CODECS="mp4a.40.2,avc1.64001f",BANDWIDTH=500,AUDIO="high"
+            video.m3u8
+        """.trimIndent()
+        val plan = OfflineDownloadHelpers.resolveHls("https://example.org/start") { url ->
+            when (url) {
+                "https://example.org/start" -> "https://cdn.test/master" to master
+                "https://cdn.test/video.m3u8" -> "https://cdn.test/v/index" to "#EXTM3U\n0.m4s"
+                "https://cdn.test/audio.m3u8?sig=a,b" ->
+                    "https://cdn.test/a/index" to "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n0.m4s"
+                else -> error("Unexpected URL: $url")
+            }
+        }
+        assertEquals("https://cdn.test/v/0.m4s", plan.video.segments.single().url)
+        assertEquals("https://cdn.test/a/init.mp4", plan.audio?.initSegmentUrl)
+        assertEquals("https://cdn.test/a/0.m4s", plan.audio?.segments?.single()?.url)
+    }
+
+    @Test
+    fun `resolveHls allows in-band audio but rejects unavailable external audio`() {
+        val url = "https://cdn.test/index"
+        fun resolve(uri: String) = OfflineDownloadHelpers.resolveHls(url) { request ->
+            request to when (request) {
+                url -> """
+                    #EXTM3U
+                    #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="main"$uri
+                    #EXT-X-STREAM-INF:BANDWIDTH=200,AUDIO="main"
+                    video.m3u8
+                """.trimIndent()
+                "https://cdn.test/video.m3u8" -> "#EXTM3U\nvideo.ts"
+                else -> "<html>Unavailable</html>"
+            }
+        }
+        assertNull(resolve("").audio)
+        assertThrows<IOException> { resolve(",URI=\"audio.m3u8\"") }
+        assertThrows<IOException> { OfflineDownloadHelpers.resolveHls(url) { it to "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nindex" } }
     }
 
     @Test
