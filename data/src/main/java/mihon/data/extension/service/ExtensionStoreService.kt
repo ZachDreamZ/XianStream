@@ -19,6 +19,7 @@ import mihon.data.extension.model.NetworkLegacyExtension
 import mihon.data.extension.model.NetworkLegacyExtensionRepo
 import mihon.data.extension.model.toAvailableExtensions
 import mihon.domain.extension.model.ExtensionStore
+import mihon.domain.extension.model.isRetiredExtension
 import okio.BufferedSource
 import okio.buffer
 import okio.gzip
@@ -109,7 +110,7 @@ class ExtensionStoreService(
                         .map { it.toAvailableExtension(store, storeBaseUrl) }
                 }
             }
-            Result.success(extensions)
+            Result.success(extensions.filterNot { isRetiredExtension(it.pkgName) })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

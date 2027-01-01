@@ -22,6 +22,7 @@ import mihon.app.di.appGraph
 import mihon.data.dalvik.DelegateLastClassLoaderCompat
 import mihon.domain.extension.model.ContentWarning
 import mihon.domain.extension.model.ExtensionStore
+import mihon.domain.extension.model.isRetiredExtension
 import tachiyomi.core.common.util.system.logcat
 import java.io.File
 import java.io.IOException
@@ -466,7 +467,8 @@ internal object ExtensionLoader {
      * @param pkgInfo The package info of the application.
      */
     private fun isPackageAnExtension(pkgInfo: PackageInfo): Boolean {
-        return pkgInfo.reqFeatures.orEmpty().any { it.name == EXTENSION_FEATURE }
+        return !isRetiredExtension(pkgInfo.packageName) &&
+            pkgInfo.reqFeatures.orEmpty().any { it.name == EXTENSION_FEATURE }
     }
 
     /**
