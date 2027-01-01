@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -37,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -728,6 +730,7 @@ internal fun BoxScope.StreamDiagnosticsSheet(
 @Composable
 internal fun BoxScope.QualityResolutionSheet(
     visible: Boolean,
+    nexus: @Composable () -> Unit,
     player: ExoPlayer,
     tracksRevision: Int,
     videos: List<Video>,
@@ -804,6 +807,7 @@ internal fun BoxScope.QualityResolutionSheet(
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
+                nexus()
                 if (videos.size > 1) {
                     Text(
                         text = "STREAM SOURCE (${videos.size})",
@@ -817,7 +821,7 @@ internal fun BoxScope.QualityResolutionSheet(
                         videos.forEachIndexed { idx, video ->
                             val active = idx == selectedVideoIndex
                             JadeCinemaPill(
-                                label = video.quality.take(18).uppercase(),
+                                label = video.quality.uppercase(),
                                 accent = if (active) PillAccent.GOLD else PillAccent.NEUTRAL,
                                 onClick = { onSelectVideoSource(idx, video) },
                             )
@@ -1062,7 +1066,11 @@ internal fun BoxScope.EpisodeQuickSwitcherDrawer(
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
+                val currentIndex = remember(episodes, currentEpisodeId) {
+                    episodes.indexOfFirst { it.id == currentEpisodeId }.coerceAtLeast(0)
+                }
                 LazyColumn(
+                    state = rememberLazyListState(initialFirstVisibleItemIndex = currentIndex),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     items(episodes, key = { it.id }) { ep ->

@@ -398,6 +398,9 @@ private fun MangaScreenSmallImpl(
                             onEditIntervalClicked = onEditIntervalClicked,
                             onEditCategory = onEditCategoryClicked,
                         )
+                        if (state.source is eu.kanade.tachiyomi.source.VideoSource) {
+                            NexusSeriesButton(state.manga)
+                        }
                     }
 
                     item(
@@ -617,6 +620,9 @@ fun MangaScreenLargeImpl(
                             onEditIntervalClicked = onEditIntervalClicked,
                             onEditCategory = onEditCategoryClicked,
                         )
+                        if (state.source is eu.kanade.tachiyomi.source.VideoSource) {
+                            NexusSeriesButton(state.manga)
+                        }
                         ExpandableMangaDescription(
                             defaultExpandState = true,
                             description = state.manga.description,

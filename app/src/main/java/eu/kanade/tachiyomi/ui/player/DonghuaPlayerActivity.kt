@@ -26,6 +26,7 @@ import android.util.Rational
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
 import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -81,6 +82,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.onClick
@@ -159,6 +161,7 @@ import eu.kanade.tachiyomi.ui.player.engine.TrackSelectorHelper
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationEngine
 import eu.kanade.tachiyomi.ui.player.engine.WarmFilterPreset
 import eu.kanade.tachiyomi.ui.player.engine.WebViewStreamSniffer
+import eu.kanade.tachiyomi.ui.player.engine.streamKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -316,6 +319,9 @@ class DonghuaPlayerActivity : BaseActivity() {
 
     private fun persistCurrentProgress() {
         val player = exoPlayer ?: return
+        // During a transition the player and the queue can briefly refer to different episodes.
+        val episodeId = viewModel.state.value.currentEpisode?.id ?: return
+        if (player.currentMediaItem?.mediaId?.startsWith("$episodeId:") != true) return
         viewModel.saveWatchProgress(
             positionMs = player.currentPosition.coerceAtLeast(0L),
             durationMs = player.duration.coerceAtLeast(0L),
@@ -657,11 +663,12 @@ class DonghuaPlayerActivity : BaseActivity() {
         val audioSyncOffsetRef = remember { AtomicInteger(audioSyncOffsetMs) }
         var subtitleOffsetMs by remember { mutableIntStateOf(0) }
         var extraSubtitles by remember(episodeKey) { mutableStateOf<List<SubtitleTrack>>(emptyList()) }
-        var failedMirrorIndices by remember(episodeKey) { mutableStateOf<Set<Int>>(emptySet()) }
+        // The player listener outlives an episode. Keep its state holders stable and reset on transition.
+        var failedMirrorIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
+        var playbackFailed by remember { mutableStateOf(false) }
         val latestVideos by rememberUpdatedState(state.videos)
         val latestSelectedVideoIndex by rememberUpdatedState(state.selectedVideoIndex)
         val latestIsPlayingOffline by rememberUpdatedState(state.isPlayingOffline)
-        val latestFailedMirrors by rememberUpdatedState(failedMirrorIndices)
         var videoFormatBadge by remember { mutableStateOf<String?>(null) }
         var undoSkipPositionMs by remember { mutableStateOf<Long?>(null) }
         var skipIntroSecState by remember {
@@ -741,6 +748,9 @@ class DonghuaPlayerActivity : BaseActivity() {
         var abLoopState by remember(episodeKey) { mutableStateOf<AbLoopState>(AbLoopState.Inactive) }
         val latestAbLoopState by rememberUpdatedState(abLoopState)
         var showDiagnosticsSheet by remember { mutableStateOf(false) }
+        var playerMenu by remember(episodeKey, isInPipMode) { mutableStateOf<PlayerMenu?>(null) }
+        var showRemaining by remember { mutableStateOf(false) }
+        var controlInteraction by remember { mutableIntStateOf(0) }
         var droppedFrames by remember(episodeKey) { mutableIntStateOf(0) }
         val playerViewRef = remember { AtomicReference<WeakReference<PlayerView>?>(null) }
         var detectedChapterOp by remember(episodeKey) { mutableStateOf<LearnedOpWindow?>(null) }
@@ -836,6 +846,10 @@ class DonghuaPlayerActivity : BaseActivity() {
             }
             thermalCasGuard = casGuard
             val listener = object : Player.Listener {
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    if (!playWhenReady && !isInPipMode && !isLocked) controlsVisible = true
+                }
+
                 override fun onIsPlayingChanged(playing: Boolean) {
                     isPlaying = playing
                     updatePipParams(playing)
@@ -852,9 +866,10 @@ class DonghuaPlayerActivity : BaseActivity() {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    viewModel.recordNexusPlayback(false)
                     diagnosticHistory.recordError(error.errorCode, latestIsPlayingOffline)
                     if (!latestIsPlayingOffline) {
-                        val updatedFailed = latestFailedMirrors + latestSelectedVideoIndex
+                        val updatedFailed = failedMirrorIndices + latestSelectedVideoIndex
                         if (latestVideos.size > 1) {
                             val failover = MirrorFailoverController.pickNextHealthyMirror(
                                 videos = latestVideos,
@@ -873,8 +888,9 @@ class DonghuaPlayerActivity : BaseActivity() {
                         failedMirrorIndices = updatedFailed
                         diagnosticHistory.recordRecovery(PlaybackDiagnosticHistory.Recovery.SOURCE_FALLBACK)
                         viewModel.tryCrossExtensionFallback(player.currentPosition.coerceAtLeast(0L)) { ok, _ ->
-                            if (!ok) {
+                            if (!ok && player.playerError === error) {
                                 hadNetworkErrorRef.set(true)
+                                playbackFailed = true
                             }
                         }
                     }
@@ -906,6 +922,8 @@ class DonghuaPlayerActivity : BaseActivity() {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     isBuffering = playbackState == Player.STATE_BUFFERING
                     if (playbackState == Player.STATE_READY) {
+                        playbackFailed = false
+                        viewModel.recordNexusPlayback(true)
                         diagnosticHistory.recordRecovery(PlaybackDiagnosticHistory.Recovery.READY)
                         hadNetworkErrorRef.set(false)
                         durationMs = player.duration.coerceAtLeast(0L)
@@ -1061,7 +1079,8 @@ class DonghuaPlayerActivity : BaseActivity() {
         }
 
         // Restore Per-Series Watch Profile (speed, skip-OP seconds, subtitle offset, preferred mirror)
-        LaunchedEffect(state.donghua?.id, state.videos.size) {
+        LaunchedEffect(episodeKey, state.videos.isNotEmpty()) {
+            if (state.videos.isEmpty()) return@LaunchedEffect
             val profile = SeriesWatchProfileStore.getProfile(this@DonghuaPlayerActivity, state.donghua?.id)
                 ?: return@LaunchedEffect
             profile.playbackSpeed?.let { savedSpeed ->
@@ -1079,7 +1098,7 @@ class DonghuaPlayerActivity : BaseActivity() {
             if (!hint.isNullOrBlank() && state.videos.size > 1 && failedMirrorIndices.isEmpty()) {
                 val matchedIdx = state.videos.indexOfFirst { it.quality.equals(hint, ignoreCase = true) }
                 if (matchedIdx >= 0 && matchedIdx != state.selectedVideoIndex) {
-                    onSelectQuality(matchedIdx, player.currentPosition.coerceAtLeast(0L))
+                    onSelectQuality(matchedIdx, state.resumePositionMs)
                 }
             }
         }
@@ -1178,21 +1197,23 @@ class DonghuaPlayerActivity : BaseActivity() {
             viewModel.clearFallbackBanner()
         }
 
-        val sniffAttemptedUrls = remember(episodeKey) { mutableSetOf<String>() }
+        val sniffAttempts = remember(episodeKey) { mutableSetOf<Pair<String, Headers?>>() }
         var sniffRetryNonce by remember(episodeKey) { mutableIntStateOf(0) }
 
         // Load active video, external/shifted subtitles, and parallel HLS prefetcher
         LaunchedEffect(state.activeVideo, extraSubtitles, subtitleOffsetMs, sniffRetryNonce) {
             val video = state.activeVideo ?: return@LaunchedEffect
+            playbackFailed = false
             val rawUrl = video.videoUrl ?: video.url
             if (!state.isPlayingOffline &&
                 WebViewStreamSniffer.isLikelyEmbedOrPageUrl(video) &&
-                sniffAttemptedUrls.add(rawUrl)
+                sniffAttempts.add(video.streamKey)
             ) {
                 gestureBanner = GestureToast(XsIcon.BOLT, "Sniffing ${video.quality}...")
                 viewModel.sniffAndSelectEmbedVideo(
                     index = state.selectedVideoIndex,
-                    preservePositionMs = player.currentPosition.coerceAtLeast(0L),
+                    // The player may not have a media item yet. Keep the episode's pending seek.
+                    preservePositionMs = state.resumePositionMs,
                 ) { ok, _ ->
                     if (!ok) {
                         sniffRetryNonce++
@@ -1200,7 +1221,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                 }
                 return@LaunchedEffect
             }
-            activeHeadersRef.set(video.headers)
+            val headersChanged = activeHeadersRef.getAndSet(video.headers) != video.headers
             val streamUrl = rawUrl
             autoNextCountdown = 0
 
@@ -1223,7 +1244,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                 subtitleOffsetMs = subtitleOffsetMs,
                 extraSubtitleCount = extraSubtitles.size,
             )
-            if (player.currentMediaItem?.mediaId == targetMediaId) {
+            if (player.currentMediaItem?.mediaId == targetMediaId && !headersChanged && player.playerError == null) {
                 return@LaunchedEffect
             }
             val sameEpisodeStream = player.currentMediaItem?.mediaId
@@ -1236,16 +1257,19 @@ class DonghuaPlayerActivity : BaseActivity() {
             val mediaItem = withContext(Dispatchers.IO) {
                 buildMediaItem(video, state.currentEpisode?.id, extraSubtitles, subtitleOffsetMs)
             }
-            player.setMediaItem(mediaItem)
-            player.prepare()
             if (seekTargetMs > 0L) {
-                player.seekTo(seekTargetMs)
+                player.setMediaItem(mediaItem, seekTargetMs)
+            } else {
+                player.setMediaItem(mediaItem)
             }
+            player.prepare()
             player.playWhenReady = true
         }
 
         // Reset transient scrub & seekbar state cleanly whenever switching episodes
         LaunchedEffect(episodeKey) {
+            failedMirrorIndices = emptySet()
+            playbackFailed = false
             isScrubbing = false
             gestureSeekPreviewMs = null
             currentPositionMs = 0L
@@ -1375,21 +1399,24 @@ class DonghuaPlayerActivity : BaseActivity() {
         }
 
         // Auto-hide controls while playing, and auto-hide Lock pill 5s after locking or tapping
+        val drawerOpen = showEpisodeDrawer || showCinemaSettings || showQualitySheet || showDiagnosticsSheet
+        val anySheetOpen = drawerOpen || playerMenu != null
+        BackHandler(enabled = drawerOpen) {
+            showEpisodeDrawer = false
+            showCinemaSettings = false
+            showQualitySheet = false
+            showDiagnosticsSheet = false
+        }
+
         LaunchedEffect(
             controlsVisible,
             isPlaying,
             isLocked,
             isScrubbing,
-            showEpisodeDrawer,
-            showCinemaSettings,
-            showQualitySheet,
-            showDiagnosticsSheet,
+            anySheetOpen,
+            controlInteraction,
             touchExplorationEnabled,
         ) {
-            val anySheetOpen = showEpisodeDrawer ||
-                showCinemaSettings ||
-                showQualitySheet ||
-                showDiagnosticsSheet
             if (isLocked && controlsVisible && !touchExplorationEnabled) {
                 delay(5_000L)
                 controlsVisible = false
@@ -1410,9 +1437,7 @@ class DonghuaPlayerActivity : BaseActivity() {
         val currentResizeMode = RESIZE_MODES[resizeModeIndex % RESIZE_MODES.size]
         val currentEpisodeId = state.currentEpisode?.id
         val currentDownloadTask = currentEpisodeId?.let { offlineTasks[it] }
-        val latestAnySheetOpen by rememberUpdatedState(
-            showEpisodeDrawer || showCinemaSettings || showQualitySheet || showDiagnosticsSheet,
-        )
+        val latestAnySheetOpen by rememberUpdatedState(anySheetOpen)
 
         Box(
             modifier = Modifier
@@ -1430,7 +1455,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                         Modifier
                     },
                 )
-                .pointerInput(isLocked) {
+                .pointerInput(isLocked, episodeKey, isInPipMode) {
                     detectTapGestures(
                         onTap = {
                             when {
@@ -1438,6 +1463,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                                 showCinemaSettings -> showCinemaSettings = false
                                 showQualitySheet -> showQualitySheet = false
                                 showDiagnosticsSheet -> showDiagnosticsSheet = false
+                                playerMenu != null -> playerMenu = null
                                 else -> controlsVisible = !controlsVisible
                             }
                         },
@@ -1819,7 +1845,7 @@ class DonghuaPlayerActivity : BaseActivity() {
 
             // Floating Skip ED Pill (floating Skip OP removed to keep playback unobtrusive)
             val showSkipEd =
-                !isLocked &&
+                !isLocked && !isInPipMode && playerMenu == null &&
                     SmartSkipController.shouldShowSkipEdPill(
                         positionMs = currentPositionMs,
                         durationMs = durationMs,
@@ -1840,7 +1866,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                     .align(Alignment.BottomEnd)
                     .padding(
                         end = 24.dp,
-                        bottom = if (controlsVisible) (if (isPortraitMode) 156.dp else 112.dp) else 28.dp,
+                        bottom = if (controlsVisible) (if (isPortraitMode) 248.dp else 112.dp) else 28.dp,
                     ),
             ) {
                 JadeActionPill(
@@ -1914,14 +1940,14 @@ class DonghuaPlayerActivity : BaseActivity() {
 
             // 4-Second Undo Skip OP Pill
             AnimatedVisibility(
-                visible = !isInPipMode && undoSkipPositionMs != null && !isLocked,
+                visible = !isInPipMode && undoSkipPositionMs != null && !isLocked && playerMenu == null,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(
                         start = 24.dp,
-                        bottom = if (controlsVisible) (if (isPortraitMode) 156.dp else 112.dp) else 28.dp,
+                        bottom = if (controlsVisible) (if (isPortraitMode) 248.dp else 112.dp) else 28.dp,
                     ),
             ) {
                 JadeActionPill(
@@ -2001,7 +2027,13 @@ class DonghuaPlayerActivity : BaseActivity() {
             // Full Interactive HUD Overlay (hidden when locked)
             AnimatedVisibility(
                 visible = !isInPipMode && controlsVisible && !isLocked && state.errorMessage == null &&
-                    !showEpisodeDrawer && !showCinemaSettings && !showQualitySheet,
+                    !showEpisodeDrawer && !showCinemaSettings && !showQualitySheet && !showDiagnosticsSheet,
+                modifier = Modifier.pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        controlInteraction++
+                    }
+                },
                 enter = fadeIn(),
                 exit = fadeOut(),
             ) {
@@ -2030,7 +2062,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                             else -> null
                         }
                     },
-                    bufferedAheadSeconds = bufferedAheadSeconds,
+                    bufferedPositionMs = bufferedPositionMs,
                     durationMs = durationMs,
                     playbackSpeed = state.playbackSpeed,
                     videos = state.videos,
@@ -2038,12 +2070,39 @@ class DonghuaPlayerActivity : BaseActivity() {
                     hasPreviousEpisode = state.hasPreviousEpisode,
                     hasNextEpisode = state.hasNextEpisode,
                     showTelemetry = showTelemetry,
-                    losslessLocked = streamQualityMode == StreamQualityMode.CINEMA_HIFI,
+                    showIntro = !opSkippedForEpisode &&
+                        currentPositionMs <= (learnedOpWindow?.startMs ?: 0L) + 180_000L,
+                    menu = playerMenu,
+                    showRemaining = showRemaining,
+                    modeLabel = streamQualityMode.badge,
+                    autoSkipEnabled = autoSkipEnabled,
+                    sleepLabel = if (sleepPreset == SleepTimerPreset.OFF) {
+                        null
+                    } else {
+                        SmartSkipController.formatSleepCountdown(sleepPreset, sleepRemainingMs).removePrefix("Sleep: ")
+                    },
+                    onMenu = { playerMenu = it },
+                    onToggleRemaining = { showRemaining = !showRemaining },
+                    onChangeMode = {
+                        val next = streamQualityMode.next()
+                        streamQualityMode = next
+                        resolutionCap = TrackSelectorHelper.syncResolutionCapForMode(next)
+                        TrackSelectorHelper.applyStreamQualityMode(player, next)
+                    },
+                    onToggleAutoSkip = {
+                        autoSkipEnabled = !autoSkipEnabled
+                        videoPrefs.autoSkipIntro.set(autoSkipEnabled)
+                    },
+                    onCycleSleep = {
+                        val next = sleepPreset.next()
+                        sleepPreset = next
+                        sleepDeadlineMs = if (next.durationMs > 0L) System.currentTimeMillis() + next.durationMs else 0L
+                    },
+                    onCinema = { showCinemaSettings = true },
                     skipIntroSec = skipIntroSecState,
                     subtitlesEnabled = subtitlesEnabled,
                     audioBoostEnabled = audioBoostEnabled,
                     isPortrait = isPortraitMode,
-                    orientationLabel = if (isPortraitMode) "Landscape" else "Portrait",
                     resizeLabel = currentResizeMode.second,
                     videoFormatBadge = videoFormatBadge,
                     fidelityBadge = if (fidelityPreset != FidelityPreset.ORIGINAL) fidelityPreset.badge else null,
@@ -2180,109 +2239,6 @@ class DonghuaPlayerActivity : BaseActivity() {
                         }
                     },
                 )
-            }
-
-            // Flagship Frosted Obsidian Glass Quick-Control Dock (Quality · Mode · Auto-OP · Cinema · Sleep)
-            AnimatedVisibility(
-                visible = controlsVisible && !isLocked && !showQualitySheet &&
-                    !showCinemaSettings && !showEpisodeDrawer,
-                enter = fadeIn() + scaleIn(initialScale = 0.94f),
-                exit = fadeOut() + scaleOut(targetScale = 0.94f),
-                modifier = Modifier
-                    .align(if (isPortraitMode) Alignment.TopCenter else Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(
-                        top = if (isPortraitMode) 132.dp else 54.dp,
-                        start = if (isPortraitMode) 12.dp else 0.dp,
-                        end = if (isPortraitMode) 12.dp else 20.dp,
-                    ),
-            ) {
-                JadeCinemaDock {
-                    val qualityPillLabel = if (resolutionCap != ResolutionCap.AUTO) {
-                        resolutionCap.badge.uppercase()
-                    } else {
-                        videoFormatBadge?.substringBefore(" · ")?.uppercase() ?: "QUALITY"
-                    }
-                    JadeCinemaPill(
-                        label = qualityPillLabel,
-                        accessibilityLabel = "Video quality",
-                        accessibilityState = qualityPillLabel,
-                        accent = if (showQualitySheet || resolutionCap != ResolutionCap.AUTO) {
-                            PillAccent.GOLD
-                        } else {
-                            PillAccent.NEUTRAL
-                        },
-                        onClick = {
-                            showQualitySheet = !showQualitySheet
-                            if (showQualitySheet) showCinemaSettings = false
-                        },
-                    )
-                    JadeDockDivider()
-                    val modeAccent = when (streamQualityMode) {
-                        StreamQualityMode.AUTO -> PillAccent.NEUTRAL
-                        StreamQualityMode.SMOOTH_1MBPS -> PillAccent.JADE
-                        StreamQualityMode.CINEMA_HIFI -> PillAccent.GOLD
-                    }
-                    JadeCinemaPill(
-                        label = streamQualityMode.badge.uppercase(),
-                        accessibilityLabel = "Streaming quality mode",
-                        accessibilityState = streamQualityMode.label,
-                        accent = modeAccent,
-                        onClick = {
-                            val next = streamQualityMode.next()
-                            streamQualityMode = next
-                            resolutionCap = TrackSelectorHelper.syncResolutionCapForMode(next)
-                            TrackSelectorHelper.applyStreamQualityMode(player, next)
-                            gestureBanner = GestureToast(null, next.label.uppercase())
-                        },
-                    )
-                    JadeDockDivider()
-                    JadeCinemaPill(
-                        label = "AUTO-OP",
-                        accessibilityLabel = "Automatically skip intro",
-                        accessibilityState = if (autoSkipEnabled) "On" else "Off",
-                        accent = if (autoSkipEnabled) PillAccent.JADE else PillAccent.NEUTRAL,
-                        onClick = {
-                            autoSkipEnabled = !autoSkipEnabled
-                            videoPrefs.autoSkipIntro.set(autoSkipEnabled)
-                            gestureBanner = GestureToast(
-                                XsIcon.BOLT,
-                                if (autoSkipEnabled) "AUTO-SKIP OP · ON" else "AUTO-SKIP OP · OFF",
-                            )
-                        },
-                    )
-                    JadeDockDivider()
-                    JadeCinemaPill(
-                        label = "CINEMA",
-                        accessibilityLabel = "Cinema settings",
-                        accessibilityState = if (showCinemaSettings) "Open" else "Closed",
-                        accent = if (showCinemaSettings) PillAccent.GOLD else PillAccent.NEUTRAL,
-                        onClick = {
-                            showCinemaSettings = !showCinemaSettings
-                            if (showCinemaSettings) showQualitySheet = false
-                        },
-                    )
-                    JadeDockDivider()
-                    JadeCinemaPill(
-                        label = SmartSkipController.formatSleepCountdown(sleepPreset, sleepRemainingMs).uppercase(),
-                        accessibilityLabel = "Sleep timer",
-                        accessibilityState = SmartSkipController.formatSleepCountdown(sleepPreset, sleepRemainingMs),
-                        accent = if (sleepPreset == SleepTimerPreset.OFF) PillAccent.NEUTRAL else PillAccent.JADE,
-                        onClick = {
-                            val next = sleepPreset.next()
-                            sleepPreset = next
-                            sleepDeadlineMs = if (next.durationMs > 0L) {
-                                System.currentTimeMillis() + next.durationMs
-                            } else {
-                                0L
-                            }
-                            gestureBanner = GestureToast(
-                                XsIcon.MOON,
-                                SmartSkipController.formatSleepCountdown(next, next.durationMs).uppercase(),
-                            )
-                        },
-                    )
-                }
             }
 
             CinemaSettingsSheet(
@@ -2615,6 +2571,20 @@ class DonghuaPlayerActivity : BaseActivity() {
 
             QualityResolutionSheet(
                 visible = showQualitySheet && !isLocked,
+                nexus = {
+                    if (!state.isPlayingOffline) {
+                        NexusPanel(
+                            episodeId = state.currentEpisode?.id,
+                            searching = state.nexusSearching,
+                            matches = state.nexusMatches,
+                            onFind = viewModel::findSources,
+                            onSelect = { video ->
+                                viewModel.selectNexus(video, player.currentPosition.coerceAtLeast(0L))
+                                showQualitySheet = false
+                            },
+                        )
+                    }
+                },
                 player = player,
                 tracksRevision = tracksRevision,
                 videos = state.videos,
@@ -2689,7 +2659,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                 },
             )
 
-            if (state.errorMessage != null) {
+            if (state.errorMessage != null || (playbackFailed && !showQualitySheet)) {
                 Surface(
                     modifier = Modifier
                         .align(Alignment.Center)
@@ -2709,19 +2679,45 @@ class DonghuaPlayerActivity : BaseActivity() {
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = state.errorMessage,
+                            text =
+                            state.errorMessage ?: "No streams responded. Try another source or retry this stream.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color(0xFFE6ECEA),
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedButton(
-                                onClick = {
-                                    viewModel.tryCrossExtensionFallback(0L, forceRetry = true) { ok, msg ->
-                                        gestureBanner = GestureToast(XsIcon.BOLT, if (ok) "Backup: $msg" else msg)
-                                    }
-                                },
-                            ) {
-                                Text("Try Other Extensions", color = MaterialTheme.colorScheme.secondary)
+                            if (state.errorMessage == null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        isLocked = false
+                                        showQualitySheet = true
+                                        viewModel.findSources(null)
+                                    },
+                                ) {
+                                    Text("Find sources")
+                                }
+                                Button(
+                                    onClick = {
+                                        failedMirrorIndices = emptySet()
+                                        playbackFailed = false
+                                        player.prepare()
+                                        player.play()
+                                    },
+                                ) {
+                                    Text("Retry")
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.tryCrossExtensionFallback(state.resumePositionMs, forceRetry = true) {
+                                                ok,
+                                                msg,
+                                            ->
+                                            gestureBanner = GestureToast(XsIcon.BOLT, if (ok) "Backup: $msg" else msg)
+                                        }
+                                    },
+                                ) {
+                                    Text("Try Other Extensions", color = MaterialTheme.colorScheme.secondary)
+                                }
                             }
                             Button(
                                 onClick = onBack,

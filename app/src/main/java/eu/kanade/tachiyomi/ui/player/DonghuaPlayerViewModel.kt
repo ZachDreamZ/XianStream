@@ -15,6 +15,7 @@ import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metrox.viewmodel.ViewModelAssistedFactory
 import dev.zacsweers.metrox.viewmodel.ViewModelAssistedFactoryKey
 import eu.kanade.domain.chapter.model.toSChapter
+import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.domain.track.interactor.TrackChapter
 import eu.kanade.tachiyomi.source.VideoSource
 import eu.kanade.tachiyomi.source.model.SubtitleTrack
@@ -22,15 +23,19 @@ import eu.kanade.tachiyomi.source.model.Video
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.player.engine.AniSkipClient
 import eu.kanade.tachiyomi.ui.player.engine.ConnectionPreWarmer
-import eu.kanade.tachiyomi.ui.player.engine.CrossExtensionMirrorResolver
 import eu.kanade.tachiyomi.ui.player.engine.IdmOfflineVideoDownloader
 import eu.kanade.tachiyomi.ui.player.engine.LearnedOpWindow
+import eu.kanade.tachiyomi.ui.player.engine.NexusMatch
+import eu.kanade.tachiyomi.ui.player.engine.NexusSources
 import eu.kanade.tachiyomi.ui.player.engine.OfflineTransferGuard
 import eu.kanade.tachiyomi.ui.player.engine.VideoCacheManager
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationPreferences
 import eu.kanade.tachiyomi.ui.player.engine.WatchProgressTracker
 import eu.kanade.tachiyomi.ui.player.engine.WatchStatsStore
 import eu.kanade.tachiyomi.ui.player.engine.WebViewStreamSniffer
+import eu.kanade.tachiyomi.ui.player.engine.fallbackVideos
+import eu.kanade.tachiyomi.ui.player.engine.nexusSourceName
+import eu.kanade.tachiyomi.ui.player.engine.streamKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -66,6 +71,8 @@ class DonghuaPlayerViewModel(
     @Assisted savedState: SavedStateHandle,
     private val context: Context,
     private val sourceManager: SourceManager,
+    private val nexus: NexusSources,
+    private val getIncognitoState: GetIncognitoState,
     private val getManga: GetManga,
     private val getChaptersByMangaId: GetChaptersByMangaId,
     private val updateChapter: UpdateChapter,
@@ -104,10 +111,16 @@ class DonghuaPlayerViewModel(
     private var sessionStartMs: Long = System.currentTimeMillis()
     private var prebufferedNextEpisodeId: Long? = null
     private val syncedEpisodeIds = mutableSetOf<Long>()
+
+    // The queue is a snapshot; returning to an episode can beat the asynchronous DB write.
+    private val sessionResumeMs = mutableMapOf<Long, Long>()
     private val autoQueuedEpisodeIds = mutableSetOf<Long>()
-    private val crossExtensionAttemptedIds = mutableSetOf<Long>()
+    private var attemptedPlaybackFallback = false
     private var loadEpisodeJob: Job? = null
     private var crossExtensionJob: Job? = null
+    private var nexusJob: Job? = null
+    private var embedJob: Job? = null
+    private var lastNexusResult: Pair<String, Boolean>? = null
 
     init {
         loadByIds(mangaId, initialChapterId)
@@ -136,6 +149,9 @@ class DonghuaPlayerViewModel(
                 getChaptersByMangaId.await(donghua.id)
                     .filter { it.mangaId == donghua.id }
                     .sortedWith(getChapterSort(donghua, sortDescending = false))
+                    .let { sorted ->
+                        if (donghua.sorting == Manga.CHAPTER_SORTING_SOURCE) sorted.inSourcePlaybackOrder() else sorted
+                    }
             }
             episodeList = chapters
 
@@ -248,6 +264,8 @@ class DonghuaPlayerViewModel(
         val nextVid = _state.value.preloadedNextVideo ?: return false
         val donghua = _state.value.donghua ?: return false
         if (nextEp.mangaId != donghua.id) return false
+        cancelNexusSearch()
+        attemptedPlaybackFallback = false
         val idx = episodeList.indexOfFirst { it.id == nextEp.id }
         val restoredVideos = _state.value.preloadedNextVideos.ifEmpty { listOf(nextVid) }
         val selectedIdx = restoredVideos.indexOfFirst {
@@ -260,6 +278,8 @@ class DonghuaPlayerViewModel(
                 isLoading = false,
                 errorMessage = null,
                 currentEpisode = nextEp,
+                nexusSearching = false,
+                nexusMatches = null,
                 videos = restoredVideos,
                 selectedVideoIndex = selectedIdx,
                 resumePositionMs = 0L,
@@ -323,9 +343,75 @@ class DonghuaPlayerViewModel(
         }
     }
 
+    private fun cancelNexusSearch() {
+        embedJob?.cancel()
+        nexusJob?.cancel()
+        crossExtensionJob?.cancel()
+        lastNexusResult = null
+    }
+
+    fun findSources(number: Float?) {
+        val snapshot = _state.value
+        val manga = snapshot.donghua ?: return
+        val episode = snapshot.currentEpisode ?: return
+        if (snapshot.isPlayingOffline || snapshot.nexusSearching) return
+        _state.update { it.copy(nexusSearching = true, nexusMatches = null) }
+        nexusJob = viewModelScope.launch {
+            val matches = nexus.findFallbackMirrors(
+                manga.source,
+                manga.title,
+                episode.name,
+                episode.chapterNumber.toFloat(),
+                number,
+            )
+            _state.update {
+                if (it.currentEpisode?.id != episode.id) it else it.copy(nexusSearching = false, nexusMatches = matches)
+            }
+        }
+    }
+
+    fun selectNexus(video: Video, positionMs: Long) {
+        val snapshot = _state.value
+        if (snapshot.nexusMatches?.none { video in it.videos } != false) return
+        cancelNexusSearch()
+        embedJob = viewModelScope.launch {
+            val resolved = if (WebViewStreamSniffer.isLikelyEmbedOrPageUrl(video)) {
+                withContext(Dispatchers.IO) { WebViewStreamSniffer.resolveEmbedVideo(context, video) }
+            } else {
+                video
+            }
+            if (resolved == null) nexus.recordPlayback(video.quality, false)
+            _state.update { st ->
+                if (st.currentEpisode?.id != snapshot.currentEpisode?.id) return@update st
+                if (resolved == null) {
+                    return@update st.copy(
+                        fallbackBannerMessage = "Could not open ${video.nexusSourceName}. Try another source.",
+                    )
+                }
+                val index = st.videos.indexOfFirst { it.streamKey == resolved.streamKey }
+                st.copy(
+                    videos = if (index < 0) st.videos + resolved else st.videos,
+                    selectedVideoIndex = if (index < 0) st.videos.size else index,
+                    resumePositionMs = positionMs.coerceAtLeast(0L),
+                    errorMessage = null,
+                    isLoading = false,
+                )
+            }
+        }
+    }
+
+    fun recordNexusPlayback(success: Boolean) {
+        val video = _state.value.activeVideo ?: return
+        val result = (video.videoUrl ?: video.url) to success
+        if (lastNexusResult == result) return
+        lastNexusResult = result
+        nexus.recordPlayback(video.quality, success)
+    }
+
     fun selectVideoQuality(index: Int, preservePositionMs: Long = -1L) {
         val videos = _state.value.videos
         if (index in videos.indices) {
+            embedJob?.cancel()
             val chosen = videos[index]
             if (WebViewStreamSniffer.isLikelyEmbedOrPageUrl(chosen)) {
                 sniffAndSelectEmbedVideo(index, preservePositionMs)
@@ -348,8 +434,10 @@ class DonghuaPlayerViewModel(
         val snapshot = _state.value
         val candidate = snapshot.videos.getOrNull(index) ?: return
         val episodeId = snapshot.currentEpisode?.id
-        viewModelScope.launch(Dispatchers.IO) {
+        embedJob?.cancel()
+        embedJob = viewModelScope.launch(Dispatchers.IO) {
             val sniffed = WebViewStreamSniffer.resolveEmbedVideo(context, candidate)
+            currentCoroutineContext().ensureActive()
             if (sniffed != null) {
                 _state.update { st ->
                     if (st.currentEpisode?.id != episodeId) return@update st
@@ -394,36 +482,30 @@ class DonghuaPlayerViewModel(
         val snapshot = _state.value
         val donghua = snapshot.donghua ?: return
         val episode = snapshot.currentEpisode ?: return
-        if (!forceRetry && !crossExtensionAttemptedIds.add(episode.id)) {
+        if (!forceRetry && attemptedPlaybackFallback) {
             onResult?.invoke(false, "Already searched other extensions")
             return
         }
+        attemptedPlaybackFallback = true
         val previousError = snapshot.errorMessage
         if (forceRetry) {
             _state.update { it.copy(isLoading = true, errorMessage = null) }
         }
         crossExtensionJob = viewModelScope.launch(Dispatchers.IO) {
-            val matches = CrossExtensionMirrorResolver.findFallbackMirrors(
-                sourceManager = sourceManager,
+            val matches = nexus.findFallbackMirrors(
                 currentSourceId = donghua.source,
                 donghuaTitle = donghua.title,
                 episodeName = episode.name,
                 episodeNumber = episode.chapterNumber.toFloat(),
             )
-            val fallbackVideos = matches.flatMap { it.videos }.map { vid ->
-                if (WebViewStreamSniffer.isLikelyEmbedOrPageUrl(vid)) {
-                    WebViewStreamSniffer.resolveEmbedVideo(context, vid) ?: vid
-                } else {
-                    vid
-                }
-            }
+            val fallbackVideos = matches.fallbackVideos()
             if (fallbackVideos.isNotEmpty()) {
-                val firstSource = matches.first().sourceName
+                var firstSource = ""
                 var addedCount = 0
                 _state.update { st ->
                     if (st.currentEpisode?.id != episode.id) return@update st
-                    val existingKeys = st.videos.map { it.videoUrl ?: it.url }.toSet()
-                    val fresh = fallbackVideos.filter { (it.videoUrl ?: it.url) !in existingKeys }
+                    val existingKeys = st.videos.map { it.streamKey }.toSet()
+                    val fresh = fallbackVideos.filter { it.streamKey !in existingKeys }
                     addedCount = fresh.size
                     if (fresh.isEmpty()) {
                         return@update if (forceRetry) {
@@ -433,6 +515,7 @@ class DonghuaPlayerViewModel(
                         }
                     }
                     val newIndex = st.videos.size
+                    firstSource = fresh.first().nexusSourceName
                     val combined = st.videos + fresh
                     st.copy(
                         isLoading = false,
@@ -478,6 +561,8 @@ class DonghuaPlayerViewModel(
     }
 
     private suspend fun loadEpisode(donghua: Manga, episode: Chapter) {
+        cancelNexusSearch()
+        attemptedPlaybackFallback = false
         val index = episodeList.indexOfFirst { it.id == episode.id }
         sessionStartMs = System.currentTimeMillis()
         prebufferedNextEpisodeId = null
@@ -488,9 +573,13 @@ class DonghuaPlayerViewModel(
                 donghua = donghua,
                 episodes = episodeList,
                 currentEpisode = episode,
+                videos = emptyList(),
+                selectedVideoIndex = 0,
+                nexusSearching = false,
+                nexusMatches = null,
                 hasPreviousEpisode = index > 0,
                 hasNextEpisode = index >= 0 && index < episodeList.lastIndex,
-                resumePositionMs = (episode.lastPageRead.coerceAtLeast(0)) * 1000L,
+                resumePositionMs = sessionResumeMs[episode.id] ?: (episode.lastPageRead.coerceAtLeast(0) * 1000L),
                 preloadedNextEpisode = null,
                 preloadedNextVideo = null,
                 preloadedNextVideos = emptyList(),
@@ -518,23 +607,15 @@ class DonghuaPlayerViewModel(
         var finalVideos = resolvedVideos
         var fallbackNotice: String? = null
         if (finalVideos.isEmpty() && offlineVideo == null) {
-            crossExtensionAttemptedIds.add(episode.id)
-            val crossMatches = CrossExtensionMirrorResolver.findFallbackMirrors(
-                sourceManager = sourceManager,
+            val crossMatches = nexus.findFallbackMirrors(
                 currentSourceId = donghua.source,
                 donghuaTitle = donghua.title,
                 episodeName = episode.name,
                 episodeNumber = episode.chapterNumber.toFloat(),
             )
             if (crossMatches.isNotEmpty()) {
-                finalVideos = crossMatches.flatMap { it.videos }.map { vid ->
-                    if (WebViewStreamSniffer.isLikelyEmbedOrPageUrl(vid)) {
-                        WebViewStreamSniffer.resolveEmbedVideo(context, vid) ?: vid
-                    } else {
-                        vid
-                    }
-                }
-                fallbackNotice = "Cross-extension fallback: ${crossMatches.first().sourceName}"
+                finalVideos = crossMatches.fallbackVideos()
+                fallbackNotice = "Cross-extension fallback: ${finalVideos.first().nexusSourceName}"
             }
         }
 
@@ -608,6 +689,9 @@ class DonghuaPlayerViewModel(
                         val firstSniffed = WebViewStreamSniffer.resolveEmbedVideo(context, rawList.first())
                         if (firstSniffed != null) {
                             listOf(firstSniffed) + rawList.drop(1)
+                        } else if (rawList.first().quality.contains("no direct stream", ignoreCase = true)) {
+                            // This extension returned an episode page, not a media URL.
+                            rawList.drop(1)
                         } else {
                             rawList
                         }
@@ -684,18 +768,25 @@ class DonghuaPlayerViewModel(
             rawSessionDeltaMs = rawDelta,
             alreadySyncedTracker = syncedEpisodeIds.contains(episode.id),
         )
+        sessionResumeMs[episode.id] = if (eval.isCompleted) 0L else positionMs.coerceIn(0L, durationMs)
         if (eval.shouldSyncTracker) {
             syncedEpisodeIds.add(episode.id)
         }
-        WatchStatsStore.recordSession(
-            context = context,
-            sessionDeltaMs = eval.clampedSessionDeltaMs,
-            completedEpisode = eval.shouldSyncTracker,
-        )
         val epIndex = episodeList.indexOfFirst { it.id == episode.id }
 
         viewModelScope.launch(Dispatchers.IO + NonCancellable) {
             try {
+                if (getIncognitoState.await(donghua?.source)) return@launch
+                WatchStatsStore.recordSession(
+                    context = context,
+                    sessionDeltaMs = eval.clampedSessionDeltaMs,
+                    completedEpisode = eval.shouldSyncTracker,
+                )
+                val durations = context.getSharedPreferences("episode_durations", Context.MODE_PRIVATE)
+                val key = episode.id.toString()
+                val editor = durations.edit()
+                if (eval.isCompleted) editor.remove(key) else editor.putInt(key, (durationMs / 1000).toInt())
+                editor.apply()
                 updateChapter.await(
                     ChapterUpdate(episode.id) {
                         lastPageRead = eval.secondsWatched
@@ -780,6 +871,8 @@ class DonghuaPlayerViewModel(
         val donghua: Manga? = null,
         val episodes: List<Chapter> = emptyList(),
         val currentEpisode: Chapter? = null,
+        val nexusSearching: Boolean = false,
+        val nexusMatches: List<NexusMatch>? = null,
         val videos: List<Video> = emptyList(),
         val selectedVideoIndex: Int = 0,
         val playbackSpeed: Float = 1.0f,
@@ -804,4 +897,20 @@ class DonghuaPlayerViewModel(
         const val EXTRA_CHAPTER_ID = "chapter"
         private val VIDEO_URL_EXTENSIONS = listOf(".mp4", ".m3u8", ".mpd", ".mkv", ".webm", ".mov", ".m4v", ".ts")
     }
+}
+
+// Some providers send oldest first. Keep the original order for mixed seasons and unnumbered lists.
+internal fun List<Chapter>.inSourcePlaybackOrder(): List<Chapter> {
+    var previous: Double? = null
+    var descending = false
+    for (chapter in this) {
+        val number = chapter.chapterNumber
+        if (!number.isFinite() || number <= 0.0) continue
+        if (previous != null) {
+            if (number > previous) return this
+            if (number < previous) descending = true
+        }
+        previous = number
+    }
+    return if (descending) reversed() else this
 }

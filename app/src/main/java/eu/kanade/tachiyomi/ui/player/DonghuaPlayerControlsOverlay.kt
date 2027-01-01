@@ -1,64 +1,41 @@
 package eu.kanade.tachiyomi.ui.player
 
 import android.graphics.Bitmap
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import eu.kanade.tachiyomi.source.model.Video
 import eu.kanade.tachiyomi.ui.player.engine.IdmStreamTelemetry
-import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadStatus
 import eu.kanade.tachiyomi.ui.player.engine.OfflineDownloadTask
 import java.util.Locale
 
@@ -74,7 +51,7 @@ internal fun PlayerControlsOverlay(
     scrubDeltaMs: Long,
     scrubPreviewBitmap: Bitmap?,
     scrubChapterLabel: String?,
-    bufferedAheadSeconds: Long,
+    bufferedPositionMs: Long,
     durationMs: Long,
     playbackSpeed: Float,
     videos: List<Video>,
@@ -82,12 +59,11 @@ internal fun PlayerControlsOverlay(
     hasPreviousEpisode: Boolean,
     hasNextEpisode: Boolean,
     showTelemetry: Boolean,
-    losslessLocked: Boolean,
     skipIntroSec: Int,
+    showIntro: Boolean,
     subtitlesEnabled: Boolean,
     audioBoostEnabled: Boolean,
-    isPortrait: Boolean = false,
-    orientationLabel: String = "Portrait",
+    isPortrait: Boolean,
     resizeLabel: String,
     videoFormatBadge: String?,
     fidelityBadge: String?,
@@ -96,6 +72,17 @@ internal fun PlayerControlsOverlay(
     opRangeFraction: ClosedFloatingPointRange<Float>?,
     edStartFraction: Float?,
     telemetry: IdmStreamTelemetry,
+    menu: PlayerMenu?,
+    showRemaining: Boolean,
+    modeLabel: String,
+    autoSkipEnabled: Boolean,
+    sleepLabel: String?,
+    onMenu: (PlayerMenu?) -> Unit,
+    onToggleRemaining: () -> Unit,
+    onChangeMode: () -> Unit,
+    onToggleAutoSkip: () -> Unit,
+    onCycleSleep: () -> Unit,
+    onCinema: () -> Unit,
     onBack: () -> Unit,
     onEnterPiP: () -> Unit,
     onLockScreen: () -> Unit,
@@ -103,7 +90,7 @@ internal fun PlayerControlsOverlay(
     onToggleSubtitles: () -> Unit,
     onToggleAudioBoost: () -> Unit,
     onCycleResizeMode: () -> Unit,
-    onToggleOrientation: () -> Unit = {},
+    onToggleOrientation: () -> Unit,
     onDownloadOffline: () -> Unit,
     onPauseOfflineDownload: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -119,612 +106,233 @@ internal fun PlayerControlsOverlay(
     onOpenQualitySheet: () -> Unit,
     onSelectSpeed: (Float) -> Unit,
 ) {
-    var speedMenuExpanded by remember { mutableStateOf(false) }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xCC0D1214),
-                        Color.Transparent,
-                        Color.Transparent,
-                        Color(0xE00D1214),
-                    ),
-                ),
-            ),
-    ) {
-        // Top bar: Back, Title, Offline Download, Speed, Quality, Episodes, PiP
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 8.dp)
-                .align(Alignment.TopCenter),
-        ) {
-            val isCompletedOffline = isPlayingOffline ||
-                downloadTask?.status == OfflineDownloadStatus.COMPLETED
-            val dlIcon = when {
-                isCompletedOffline -> null
-                downloadTask?.status == OfflineDownloadStatus.PAUSED -> XsIcon.PLAY
-                else -> XsIcon.DOWNLOAD
-            }
-            val dlLabel = when {
-                isCompletedOffline -> "Offline"
-                downloadTask?.status == OfflineDownloadStatus.QUEUED -> "Queued..."
-                downloadTask?.status == OfflineDownloadStatus.DOWNLOADING -> {
-                    val eta = if (downloadTask.etaSeconds > 0L) " · ${downloadTask.etaSeconds}s" else ""
-                    "${downloadTask.progressPercent}% (${downloadTask.activeConnections}x$eta)"
+    val canSkip = durationMs > 0L && currentPositionMs + skipIntroSec * 1000L < durationMs
+    val intro = skipIntroSec.takeIf { canSkip && showIntro }
+    val quality = videoFormatBadge?.substringBefore(" · ")
+        ?: videos.getOrNull(selectedVideoIndex)?.quality?.let { resolution.find(it)?.value }
+        ?: "Quality"
+    val bufferSeconds = (bufferedPositionMs - currentPositionMs).coerceAtLeast(0L) / 1000L
+    val status = when {
+        isPlayingOffline -> "Offline"
+        showTelemetry -> "${formatSpeed(telemetry.speedBytesPerSec)}  ·  ${bufferSeconds}s buffered"
+        else -> ""
+    }
+    if (menu != null) {
+        PlayerMenuPanel(menu, isPortrait, onDismiss = { onMenu(null) }) {
+            if (menu == PlayerMenu.SPEED) {
+                SpeedOptions(playbackSpeed) {
+                    onSelectSpeed(it)
+                    onMenu(null)
                 }
-                downloadTask?.status == OfflineDownloadStatus.PAUSED -> when (downloadTask.errorMessage) {
-                    "Paused: waiting for unmetered Wi-Fi" -> "Paused: Wi-Fi"
-                    "Paused: no network connection" -> "Paused: offline"
-                    "Paused: free up storage to continue" -> "Paused: storage"
-                    else -> "Resume DL"
-                }
-                downloadTask?.status == OfflineDownloadStatus.FAILED -> "Retry DL"
-                else -> "Save Offline"
-            }
-            val topActions: @Composable () -> Unit = {
-                TextButton(
-                    enabled = !isCompletedOffline && downloadTask?.status != OfflineDownloadStatus.QUEUED,
-                    modifier = Modifier.semantics {
-                        contentDescription = when (downloadTask?.status) {
-                            OfflineDownloadStatus.DOWNLOADING -> "Pause offline download"
-                            OfflineDownloadStatus.PAUSED, OfflineDownloadStatus.FAILED -> "Resume offline download"
-                            else -> "Save offline"
-                        }
-                        stateDescription = dlLabel
-                    },
-                    onClick = {
-                        if (downloadTask?.status == OfflineDownloadStatus.DOWNLOADING) {
-                            onPauseOfflineDownload()
-                        } else if (!isCompletedOffline) {
-                            onDownloadOffline()
-                        }
-                    },
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        if (dlIcon != null) {
-                            XianStreamIcon(icon = dlIcon, size = 15.dp)
-                        }
-                        Text(
-                            text = dlLabel,
-                            color = when {
-                                isCompletedOffline -> MaterialTheme.colorScheme.tertiary
-                                downloadTask?.status == OfflineDownloadStatus.FAILED -> MaterialTheme.colorScheme.error
-                                else -> MaterialTheme.colorScheme.secondary
-                            },
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-
-                Box {
-                    TextButton(onClick = { speedMenuExpanded = true }) {
-                        Text("${playbackSpeed}x", color = MaterialTheme.colorScheme.primary)
-                    }
-                    DropdownMenu(
-                        expanded = speedMenuExpanded,
-                        onDismissRequest = { speedMenuExpanded = false },
-                    ) {
-                        DonghuaPlayerActivity.SPEED_OPTIONS.forEach { speed ->
-                            DropdownMenuItem(
-                                text = { Text("${speed}x") },
-                                onClick = {
-                                    speedMenuExpanded = false
-                                    onSelectSpeed(speed)
-                                },
-                            )
-                        }
-                    }
-                }
-
-                TextButton(onClick = onOpenQualitySheet) {
-                    Text(
-                        text = videoFormatBadge?.substringBefore(" · ")
-                            ?: videos.getOrNull(selectedVideoIndex)?.quality?.take(10)
-                            ?: "Quality",
-                        color = MaterialTheme.colorScheme.secondary,
-                        fontWeight = FontWeight.SemiBold,
+            } else {
+                val spacing = Arrangement.spacedBy(8.dp)
+                Row(horizontalArrangement = spacing) {
+                    ToolCell("Subtitles", if (subtitlesEnabled) "On" else "Off", subtitlesEnabled, onToggleSubtitles)
+                    ToolCell(
+                        "Audio boost",
+                        if (audioBoostEnabled) "200%" else "Off",
+                        audioBoostEnabled,
+                        onToggleAudioBoost,
                     )
                 }
-
-                TextButton(onClick = onOpenEpisodeDrawer) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        XianStreamIcon(icon = XsIcon.EPISODES, size = 15.dp)
-                        Text("Episodes", color = Color.White)
+                Row(horizontalArrangement = spacing) {
+                    ToolCell("Video fit", resizeLabel, onClick = onCycleResizeMode)
+                    ToolCell("Touch controls", "Lock screen") {
+                        onMenu(null)
+                        onLockScreen()
                     }
                 }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = onBack) {
-                    Text("← Back", color = Color.White, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = spacing) {
+                    ToolCell("Auto-skip intro", if (autoSkipEnabled) "On" else "Off", autoSkipEnabled, onToggleAutoSkip)
+                    ToolCell("Sleep timer", sleepLabel ?: "Off", sleepLabel != null, onCycleSleep)
                 }
-                Spacer(modifier = Modifier.width(6.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = donghuaTitle,
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = episodeTitle,
-                        color = Color(0xFFBFCBC7),
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (!isPortrait) {
-                    topActions()
-                }
-                TextButton(onClick = onEnterPiP) {
-                    Text("PiP", color = Color.White)
-                }
-            }
-
-            if (isPortrait) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    topActions()
-                }
-            }
-
-            // Live Telemetry Pill + Clock / Battery / Finish-Time Strip (left-aligned, clear of right Jade dock)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(start = 12.dp, end = 8.dp, top = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (showTelemetry) {
-                    val fmtPart = videoFormatBadge?.let { "$it · " }.orEmpty()
-                    val fidelityPart = fidelityBadge?.let { " · $it" }.orEmpty()
-                    val pillText = if (isPlayingOffline) {
-                        "${fmtPart}OFFLINE LOCAL · 0ms BUF$fidelityPart"
-                    } else {
-                        val speedText = formatSpeed(telemetry.speedBytesPerSec)
-                        val qualityPart = if (losslessLocked) " · HI-FI" else ""
-                        val hedgePart = if (telemetry.hedgedSaves > 0) {
-                            " · ${telemetry.hedgedSaves} STALLS KILLED"
-                        } else {
-                            ""
+                Row(horizontalArrangement = spacing) {
+                    ToolCell("Stream mode", modeLabel, onClick = onChangeMode)
+                    if (canSkip) {
+                        ToolCell("Skip intro", "+${skipIntroSec}s") {
+                            onMenu(null)
+                            onSkipIntro()
                         }
-                        val conns = "${telemetry.activeConnections}/${telemetry.maxConnections}"
-                        "$fmtPart${telemetry.modeLabel} ($conns) · $speedText · " +
-                            "+${bufferedAheadSeconds}s$qualityPart$fidelityPart$hedgePart"
-                    }
-                    JadeLiveTelemetryPill(
-                        text = pillText,
-                        isActive = isPlayingOffline || telemetry.isIdmActive,
-                        onClick = onTelemetryClick,
-                    )
-                } else {
-                    Spacer(modifier = Modifier.width(1.dp))
-                }
-                if (liveStatusStrip.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color(0xAA09100F),
-                        border = BorderStroke(0.75.dp, Color(0x445EEAD4)),
-                    ) {
-                        Text(
-                            text = liveStatusStrip,
-                            color = Color(0xFFD5E6E2),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        )
                     }
                 }
+                if (!isPlaying && durationMs > 0L) {
+                    Row(horizontalArrangement = spacing) {
+                        ToolCell("Frame step", "−1 frame") { onStepFrame(false) }
+                        ToolCell("Frame step", "+1 frame") { onStepFrame(true) }
+                    }
+                }
+                ToolLink("Cinema settings", "Picture, sound, captions and more") {
+                    onMenu(null)
+                    onCinema()
+                }
+                val info = listOfNotNull(videoFormatBadge, fidelityBadge, status.takeIf { it.isNotBlank() })
+                ToolLink("Stream diagnostics", info.joinToString(" · ")) {
+                    onMenu(null)
+                    onTelemetryClick()
+                }
+                Text(liveStatusStrip, modifier = Modifier.padding(start = 8.dp), color = PlayerMint, fontSize = 12.sp)
             }
         }
+        return
+    }
 
-        // Center playback controls (with -1f / +1f frame-step pills when paused)
-        Row(
-            modifier = Modifier.align(Alignment.Center),
-            horizontalArrangement = Arrangement.spacedBy(if (isPortrait) 4.dp else 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = Color(0x88141C1F),
-                modifier = Modifier.sizeIn(
-                    minWidth = 48.dp,
-                    minHeight = 48.dp,
-                ).clickable(role = Role.Button, onClickLabel = "Seek backward 10 seconds", onClick = onSeekBackward),
-            ) {
-                Text(
-                    text = "-10s",
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(
-                        horizontal = if (isPortrait) 12.dp else 16.dp,
-                        vertical = 12.dp,
-                    ),
-                )
-            }
-
-            if (!isPlaying) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color(0xAA09100F),
-                    modifier = Modifier.sizeIn(
-                        minWidth = 48.dp,
-                        minHeight = 48.dp,
-                    ).clickable(role = Role.Button, onClickLabel = "Previous frame") {
-                        onStepFrame(false)
-                    },
-                ) {
-                    Text(
-                        text = "-1f",
-                        color = Color(0xFF5EEAD4),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    )
-                }
-            }
-
-            Surface(
-                shape = CircleShape,
-                color = Color(0xEE0B1312),
-                modifier = Modifier
-                    .size(64.dp)
-                    .semantics {
-                        contentDescription = if (isPlaying) "Pause" else "Play"
-                        stateDescription = if (isPlaying) "Playing" else "Paused"
-                    }
-                    .clickable(role = Role.Button, onClick = onTogglePlayPause),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    XianStreamIcon(
-                        icon = if (isPlaying) XsIcon.PAUSE else XsIcon.PLAY,
-                        size = 30.dp,
-                    )
-                }
-            }
-
-            if (!isPlaying) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color(0xAA09100F),
-                    modifier = Modifier.sizeIn(
-                        minWidth = 48.dp,
-                        minHeight = 48.dp,
-                    ).clickable(role = Role.Button, onClickLabel = "Next frame") {
-                        onStepFrame(true)
-                    },
-                ) {
-                    Text(
-                        text = "+1f",
-                        color = Color(0xFF5EEAD4),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    )
-                }
-            }
-
-            Surface(
-                shape = CircleShape,
-                color = Color(0x88141C1F),
-                modifier = Modifier.sizeIn(
-                    minWidth = 48.dp,
-                    minHeight = 48.dp,
-                ).clickable(role = Role.Button, onClickLabel = "Seek forward 10 seconds", onClick = onSeekForward),
-            ) {
-                Text(
-                    text = "+10s",
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(
-                        horizontal = if (isPortrait) 12.dp else 16.dp,
-                        vertical = 12.dp,
-                    ),
-                )
-            }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val tall = isPortrait && maxHeight >= 560.dp && maxHeight >= maxWidth * 1.45f
+        val spacious = tall && maxHeight >= 700.dp
+        val stacked = tall || maxWidth < 560.dp
+        val headerSkip = intro.takeIf { !tall && maxWidth >= 600.dp }
+        val inset = if (tall) 12.dp else 24.dp
+        val scrim = if (tall) {
+            Brush.verticalGradient(
+                0f to Color(0xFF0B191A),
+                0.29f to Color.Transparent,
+                0.68f to Color.Transparent,
+                1f to Color(0xFF0A1719),
+            )
+        } else {
+            Brush.verticalGradient(
+                0f to Color(0xE6000000),
+                0.38f to Color(0x55000000),
+                0.55f to Color(0x55000000),
+                1f to Color(0xF5000000),
+            )
         }
-
-        // Bottom scrubber + utility controls (Lock, CC, Audio Boost, Aspect Ratio, Skip OP, Prev/Next)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = if (isPortrait) 12.dp else 20.dp, vertical = 12.dp),
+        val transport: @Composable (Modifier) -> Unit = { modifier ->
+            PlayerTransport(
+                playing = isPlaying,
+                compact = !spacious,
+                hasPrevious = hasPreviousEpisode,
+                hasNext = hasNextEpisode,
+                onPrevious = onPreviousEpisode,
+                onNext = onNextEpisode,
+                onBackTen = onSeekBackward,
+                onForwardTen = onSeekForward,
+                onToggle = onTogglePlayPause,
+                modifier = modifier,
+            )
+        }
+        Box(
+            Modifier.fillMaxSize().background(scrim)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = inset, vertical = if (spacious) 16.dp else 4.dp),
         ) {
-            if (isScrubbing) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color(0xEE09100F),
-                    border = BorderStroke(1.dp, Color(0x885EEAD4)),
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .padding(bottom = 8.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        if (scrubPreviewBitmap != null) {
-                            Image(
-                                bitmap = scrubPreviewBitmap.asImageBitmap(),
-                                contentDescription = "Scrub preview",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .width(160.dp)
-                                    .height(90.dp)
-                                    .clip(RoundedCornerShape(8.dp)),
-                            )
-                        }
-                        val sign = if (scrubDeltaMs >= 0L) "+" else "-"
-                        val absDelta = kotlin.math.abs(scrubDeltaMs)
-                        if (!scrubChapterLabel.isNullOrBlank()) {
+            if (!isScrubbing) {
+                Column(Modifier.fillMaxWidth().align(Alignment.TopCenter)) {
+                    PlayerHeader(
+                        title = donghuaTitle,
+                        subtitle = listOfNotNull(
+                            episodeTitle.takeIf { it.isNotBlank() },
+                            sleepLabel,
+                            status.takeIf { !tall && it.isNotBlank() },
+                        ).joinToString("   ·   "),
+                        multiline = tall,
+                        skipSeconds = headerSkip,
+                        onSkip = onSkipIntro,
+                        onBack = onBack,
+                        onPip = onEnterPiP,
+                        onTools = { onMenu(PlayerMenu.TOOLS) },
+                    )
+                    if (tall) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
-                                text = scrubChapterLabel,
-                                color = Color(0xFFE8C06A),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
+                                status,
+                                Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                                    .clickable(
+                                        enabled = status.isNotBlank(),
+                                        role = Role.Button,
+                                        onClick = onTelemetryClick,
+                                    )
+                                    .padding(vertical = 12.dp),
+                                color = Color(0xFFADC0BE),
+                                fontSize = 12.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                        }
-                        Text(
-                            text = "${formatTime(currentPositionMs)}  ($sign${formatTime(absDelta)})",
-                            color = Color(0xFF5EEAD4),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = formatTime(currentPositionMs),
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelMedium,
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 12.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Slider(
-                        value = currentPositionMs.toFloat().coerceIn(0f, durationMs.coerceAtLeast(1L).toFloat()),
-                        onValueChange = onScrub,
-                        onValueChangeFinished = onScrubFinished,
-                        valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
-                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Playback position" },
-                        colors = SliderDefaults.colors(
-                            thumbColor = MaterialTheme.colorScheme.primary,
-                            activeTrackColor = MaterialTheme.colorScheme.primary,
-                            inactiveTrackColor = Color(0x55FFFFFF),
-                        ),
-                    )
-                    if (sceneBookmarkFractions.isNotEmpty() || opRangeFraction != null || edStartFraction != null) {
-                        Canvas(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(12.dp)
-                                .padding(horizontal = 10.dp),
-                        ) {
-                            val cy = size.height / 2f
-                            val barH = 4.dp.toPx()
-                            val corner = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-                            opRangeFraction?.let { range ->
-                                val sx = range.start.coerceIn(0f, 1f) * size.width
-                                val ex = range.endInclusive.coerceIn(range.start, 1f) * size.width
-                                if (ex > sx) {
-                                    drawRoundRect(
-                                        color = Color(0x665EEAD4),
-                                        topLeft = Offset(sx, cy - barH / 2f),
-                                        size = Size(ex - sx, barH),
-                                        cornerRadius = corner,
-                                    )
-                                }
-                            }
-                            edStartFraction?.let { edStart ->
-                                val sx = edStart.coerceIn(0f, 1f) * size.width
-                                if (size.width > sx) {
-                                    drawRoundRect(
-                                        color = Color(0x66E8C06A),
-                                        topLeft = Offset(sx, cy - barH / 2f),
-                                        size = Size(size.width - sx, barH),
-                                        cornerRadius = corner,
-                                    )
-                                }
-                            }
-                            sceneBookmarkFractions.forEach { frac ->
-                                val x = (frac.coerceIn(0f, 1f)) * size.width
-                                drawCircle(
-                                    color = Color(0xFFE8C06A),
-                                    radius = 3.5.dp.toPx(),
-                                    center = Offset(x, cy),
-                                )
-                            }
+                            if (intro != null) SkipOpening(intro, onSkipIntro)
                         }
                     }
                 }
-                Text(
-                    text = formatTime(durationMs),
-                    color = Color(0xFFBFCBC7),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-
-            val utilityButtons: @Composable () -> Unit = {
-                TextButton(
-                    onClick = onLockScreen,
-                    modifier = Modifier.semantics {
-                        contentDescription = "Lock controls"
-                    },
-                ) {
-                    XianStreamIcon(icon = XsIcon.LOCK, size = 18.dp)
-                }
-                TextButton(
-                    onClick = onToggleSubtitles,
-                    modifier = Modifier.semantics {
-                        contentDescription = "Subtitles"
-                        stateDescription =
-                            if (subtitlesEnabled) "On" else "Off"
-                    },
-                ) {
-                    Text(
-                        text = "CC",
-                        color = if (subtitlesEnabled) MaterialTheme.colorScheme.primary else Color(0x66FFFFFF),
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-                TextButton(
-                    onClick = onToggleAudioBoost,
-                    modifier = Modifier.semantics {
-                        contentDescription =
-                            "Audio boost"
-                        stateDescription = if (audioBoostEnabled) "On" else "Off"
-                    },
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        XianStreamIcon(icon = XsIcon.VOLUME, size = 15.dp)
-                        Text(
-                            text = "Boost",
-                            color = if (audioBoostEnabled) {
-                                MaterialTheme.colorScheme.secondary
-                            } else {
-                                Color(0xAAFFFFFF)
-                            },
-                        )
-                    }
-                }
-                TextButton(onClick = onCycleResizeMode) {
-                    Text(resizeLabel, color = Color.White)
-                }
-                TextButton(onClick = onToggleOrientation) {
-                    Text(
-                        text = orientationLabel,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-
-            val episodeNavButtons: @Composable () -> Unit = {
-                TextButton(
-                    onClick = onPreviousEpisode,
-                    enabled = hasPreviousEpisode,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        XianStreamIcon(icon = XsIcon.PREV, size = 15.dp)
-                        Text(
-                            text = "Prev",
-                            color = if (hasPreviousEpisode) Color.White else Color(0x55FFFFFF),
-                        )
-                    }
-                }
-
-                val canSkipOp = durationMs >= 240_000L &&
-                    (currentPositionMs + skipIntroSec * 1000L) < (durationMs - 30_000L)
-                if (canSkipOp) {
-                    Button(
-                        onClick = onSkipIntro,
-                        shape = RoundedCornerShape(20.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.secondary,
-                            contentColor = MaterialTheme.colorScheme.onSecondary,
-                        ),
-                    ) {
-                        Text("Skip OP +${skipIntroSec}s", fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                TextButton(
-                    onClick = onNextEpisode,
-                    enabled = hasNextEpisode,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Text(
-                            text = "Next",
-                            color = if (hasNextEpisode) Color.White else Color(0x55FFFFFF),
-                        )
-                        XianStreamIcon(icon = XsIcon.NEXT, size = 15.dp)
-                    }
-                }
-            }
-
-            if (isPortrait) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    episodeNavButtons()
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    utilityButtons()
-                }
+                if (!tall) transport(Modifier.align(BiasAlignment(0f, -0.12f)))
             } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        utilityButtons()
+                ScrubReadout(
+                    scrubPreviewBitmap,
+                    currentPositionMs,
+                    scrubDeltaMs,
+                    scrubChapterLabel,
+                    modifier = Modifier.align(if (tall) Alignment.Center else BiasAlignment(0f, -0.28f))
+                        .background(Color(0xEC0C1516), RoundedCornerShape(16.dp))
+                        .padding(10.dp),
+                )
+            }
+            Column(
+                Modifier.align(Alignment.BottomCenter).widthIn(max = 1060.dp).fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        formatTime(currentPositionMs),
+                        fontSize = 13.sp,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                    PlayerTimeline(
+                        position = currentPositionMs,
+                        duration = durationMs,
+                        buffered = bufferedPositionMs,
+                        scrubbing = isScrubbing,
+                        bookmarks = sceneBookmarkFractions,
+                        opening = opRangeFraction,
+                        ending = edStartFraction,
+                        onScrub = onScrub,
+                        onFinish = onScrubFinished,
+                        modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
+                    )
+                    val endTime = when {
+                        durationMs <= 0 -> "--:--"
+                        showRemaining -> "−${formatTime(durationMs - currentPositionMs)}"
+                        else -> formatTime(durationMs)
                     }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Box(
+                        Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                            .clickable(role = Role.Button, onClick = onToggleRemaining)
+                            .semantics {
+                                contentDescription = if (showRemaining) "Show duration" else "Show time remaining"
+                            }
+                            .padding(end = 6.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        episodeNavButtons()
+                        Text(endTime, fontSize = 13.sp, color = if (showRemaining) PlayerMint else Color.White)
                     }
                 }
+                if (tall) {
+                    Spacer(Modifier.height(if (spacious) 10.dp else 2.dp))
+                    transport(Modifier.padding(horizontal = 12.dp))
+                    Spacer(Modifier.height(if (spacious) 28.dp else 8.dp))
+                }
+                PlayerDock(
+                    stacked = stacked,
+                    quality = quality,
+                    speed = playbackSpeed,
+                    portrait = isPortrait,
+                    offline = isPlayingOffline,
+                    task = downloadTask,
+                    onEpisodes = onOpenEpisodeDrawer,
+                    onQuality = onOpenQualitySheet,
+                    onSpeed = { onMenu(PlayerMenu.SPEED) },
+                    onSave = onDownloadOffline,
+                    onPauseSave = onPauseOfflineDownload,
+                    onRotate = onToggleOrientation,
+                )
             }
         }
     }
 }
+
+private val resolution = Regex("""\b(?:\d{3,4}p|4K)\b""", RegexOption.IGNORE_CASE)
 
 internal fun formatTime(ms: Long): String {
     val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
