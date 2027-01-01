@@ -127,6 +127,10 @@ class XianStreamPlayerEngineTest {
         TrackSelectorHelper.formatVideoBadge(720, "video/avc", "avc1.64001f") shouldBe "720p · H.264"
         TrackSelectorHelper.formatVideoBadge(2160, "video/av01", "av01.0.12M.10") shouldBe "4K · AV1"
         TrackSelectorHelper.formatVideoBadge(0, null, null) shouldBe null
+        TrackSelectorHelper.formatVideoBadge(544, "video/avc", null, width = 1280) shouldBe "720p · H.264"
+        TrackSelectorHelper.formatVideoBadge(804, null, null, width = 1920) shouldBe "1080p"
+        TrackSelectorHelper.formatVideoBadge(480, null, null, width = 854) shouldBe "480p"
+        TrackSelectorHelper.formatVideoBadge(480, null, null, width = 1280) shouldBe "480p"
 
         OfflineDownloadTask.computeEtaSeconds(50_000_000L, 100_000_000L, 5_000_000L) shouldBe 10L
         OfflineDownloadTask.computeEtaSeconds(100_000_000L, 100_000_000L, 5_000_000L) shouldBe 0L

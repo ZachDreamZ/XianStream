@@ -160,9 +160,10 @@ object TrackSelectorHelper {
                 val fmt = group.getTrackFormat(tIdx)
                 val h = fmt.height.coerceAtLeast(0)
                 val fps = fmt.frameRate.takeIf { it > 0f } ?: 0f
+                val tier = displayHeight(fmt.width, h)
                 val resText = when {
-                    h >= 2100 -> "4K"
-                    h > 0 -> "${h}p"
+                    tier >= 2100 -> "4K"
+                    tier > 0 -> "${tier}p"
                     else -> "Track ${result.size + 1}"
                 }
                 val fpsText = if (fps >= 45f) " ${fps.roundToInt()}fps" else ""
@@ -373,21 +374,37 @@ object TrackSelectorHelper {
         else -> 5
     }
 
+    // Cinemascope encodes omit the letterbox bars. Infer the tier only for standard
+    // frame widths and plausible crops; keep actual dimensions for track selection.
+    private fun displayHeight(width: Int, height: Int): Int {
+        val tier = when (width) {
+            3840 -> 2160
+            2560 -> 1440
+            1920 -> 1080
+            1280 -> 720
+            854 -> 480
+            640 -> 360
+            else -> return height
+        }
+        return if (height in (width * 2 / 5)..tier) tier else height
+    }
+
     /** Formats active Media3 [Format] into a crisp telemetry badge like "1080p · 60fps · HEVC". */
     fun formatVideoBadge(
         height: Int,
         sampleMimeType: String?,
         codecs: String?,
         frameRate: Float = Format.NO_VALUE.toFloat(),
+        width: Int = Format.NO_VALUE,
     ): String? {
         if (height <= 0) return null
-        val resLabel = when {
-            height >= 2100 -> "4K"
-            height >= 1400 -> "1440p"
-            height >= 1000 -> "1080p"
-            height >= 700 -> "720p"
-            height >= 460 -> "480p"
-            else -> "${height}p"
+        val resLabel = when (val tier = displayHeight(width, height)) {
+            in 2100..Int.MAX_VALUE -> "4K"
+            in 1400..2099 -> "1440p"
+            in 1000..1399 -> "1080p"
+            in 700..999 -> "720p"
+            in 460..699 -> "480p"
+            else -> "${tier}p"
         }
         val raw = (codecs ?: sampleMimeType).orEmpty().lowercase()
         val codecLabel = when {
@@ -403,7 +420,7 @@ object TrackSelectorHelper {
 
     fun formatVideoBadge(format: Format?): String? {
         if (format == null) return null
-        return formatVideoBadge(format.height, format.sampleMimeType, format.codecs, format.frameRate)
+        return formatVideoBadge(format.height, format.sampleMimeType, format.codecs, format.frameRate, format.width)
     }
 
     fun listMediaTracks(player: Player, trackType: Int): List<MediaTrackOption> {
