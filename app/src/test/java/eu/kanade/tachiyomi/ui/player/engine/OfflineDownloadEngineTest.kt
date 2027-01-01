@@ -234,7 +234,12 @@ class OfflineDownloadEngineTest {
         }
         assertNull(resolve("").audio)
         assertThrows<IOException> { resolve(",URI=\"audio.m3u8\"") }
-        assertThrows<IOException> { OfflineDownloadHelpers.resolveHls(url) { it to "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nindex" } }
+        assertThrows<IOException> {
+            OfflineDownloadHelpers.resolveHls(url) {
+                it to
+                    "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nindex"
+            }
+        }
     }
 
     @Test
