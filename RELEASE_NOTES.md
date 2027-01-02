@@ -1,5 +1,14 @@
 # XianStream Release Notes
 
+## Redesigned 5-step Setup Wizard with 1-tap donghua sources
+
+- Replaced the old blank onboarding with a guided 5-step Setup Wizard (**Welcome → Sources → Storage → Experience → Ready**) so new users land directly into live donghua instead of an empty screen.
+- Added 1-tap Official XianStream Catalog setup with Instant In-App (**Private**) extension installation by default — no Android "Install unknown apps" prompts or per-APK popups, with full cryptographic signature verification.
+- Automatically detects pre-installed extensions and verifies them when the official catalog is connected, with live per-source progress, retry, and custom catalog URL support.
+- Made storage folder selection non-blocking (offline donghua downloads work out of the box), added live theme + playback toggles (Nexus Recovery, Auto-Play Next, Turbo Stream, Wi-Fi Only Downloads), and added **Run Setup Wizard** shortcuts on empty Home and Browse screens.
+
+---
+
 ## Complete removal of dormant telemetry & Firebase scaffolding
 
 - Removed the unused upstream `:telemetry` module, `app/google-services.json`, Firebase/Crashlytics Gradle plugins and library entries, `PrivacyPreferences`, and all dead telemetry UI/DI hooks so the repository and release builds contain zero telemetry scaffolding.

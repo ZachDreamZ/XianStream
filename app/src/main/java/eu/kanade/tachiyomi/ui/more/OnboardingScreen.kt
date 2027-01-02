@@ -5,6 +5,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.more.onboarding.OnboardingScreen
 import eu.kanade.presentation.more.settings.screen.SearchableSettings
 import eu.kanade.presentation.more.settings.screen.SettingsDataScreen
@@ -23,6 +25,8 @@ fun OnboardingScreen() {
 
     val basePreferences = remember { context.appGraph.basePreferences }
     val shownOnboardingFlow by basePreferences.shownOnboardingFlow.collectAsState()
+    val viewModel = metroViewModel<OnboardingViewModel>()
+    val state by viewModel.state.collectAsStateWithLifecycle()
 
     val finishOnboarding: () -> Unit = {
         basePreferences.shownOnboardingFlow.set(true)
@@ -32,15 +36,36 @@ fun OnboardingScreen() {
     val restoreSettingKey = stringResource(SettingsDataScreen.restorePreferenceKeyString)
 
     BackHandler(enabled = !shownOnboardingFlow) {
-        // Prevent exiting if onboarding hasn't been completed
+        // Prevent exiting on first run before finishing setup
     }
 
     OnboardingScreen(
+        state = state,
+        canClose = shownOnboardingFlow,
+        onClose = { navigator.pop() },
         onComplete = finishOnboarding,
         onRestoreBackup = {
             finishOnboarding()
             SearchableSettings.highlightKey = restoreSettingKey
             navigator.openSettings(SettingsDataScreen, isTabletUi)
         },
+        onSelectInstallerMode = viewModel::setInstallerMode,
+        onExpressSetup = { viewModel.connectOfficialCatalog(autoInstallStarterPack = true) },
+        onConnectOfficialOnly = { viewModel.connectOfficialCatalog(autoInstallStarterPack = false) },
+        onAddCustomCatalog = viewModel::connectCustomCatalog,
+        onRefreshCatalog = viewModel::refreshCatalog,
+        onInstallStarterPack = viewModel::installStarterPack,
+        onInstallAll = viewModel::installAllAvailable,
+        onCancelBatch = viewModel::cancelBatchInstall,
+        onInstallExtension = viewModel::installExtension,
+        onCancelExtension = viewModel::cancelInstall,
+        onTrustExtension = viewModel::trustExtension,
+        onSelectThemeMode = viewModel::setThemeMode,
+        onSelectAppTheme = viewModel::setAppTheme,
+        onToggleAmoled = viewModel::setAmoled,
+        onToggleNexusRecovery = viewModel::setNexusRecovery,
+        onToggleAutoPlayNext = viewModel::setAutoPlayNext,
+        onToggleIdmTurbo = viewModel::setIdmTurboEnabled,
+        onToggleWifiOnlyDownloads = viewModel::setWifiOnlyDownloads,
     )
 }

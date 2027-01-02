@@ -79,6 +79,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import mihon.core.navigation.LocalNavigator
 import mihon.core.navigation.MangaRoute
+import mihon.core.navigation.OnboardingRoute
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.Refresh
 import mihon.icons.materialsymbols.roundedfilled.PlayArrow
@@ -198,7 +199,20 @@ internal fun AscensionScreen(onHistory: () -> Unit, onBrowse: () -> Unit) {
                         },
                         color = Mist,
                     )
-                    TextButton(onClick = onBrowse) { Text("Browse sources  →", color = Jade) }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (!state.loading && !state.hasSources) {
+                            Button(
+                                onClick = { navigator.push(OnboardingRoute) },
+                                colors = ButtonDefaults.buttonColors(containerColor = Jade, contentColor = Ink),
+                            ) {
+                                Text("Run Setup Wizard", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        TextButton(onClick = onBrowse) { Text("Browse sources  →", color = Jade) }
+                    }
                 }
             }
         }
