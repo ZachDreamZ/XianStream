@@ -12,7 +12,7 @@ CREATE TABLE history(
     ON DELETE CASCADE
 );
 
-CREATE INDEX history_manga_id_index ON history(manga_id);
+CREATE INDEX history_manga_id_read_at_index ON history(manga_id, read_at);
 CREATE INDEX history_read_at_index ON history(read_at);
 
 getHistoryByMangaId:

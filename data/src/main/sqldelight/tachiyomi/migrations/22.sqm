@@ -1,0 +1,4 @@
+CREATE INDEX manga_favorite_source_id_index ON manga(source_id) WHERE user_favorite_at IS NOT NULL;
+CREATE INDEX chapter_read_or_progress_manga_id_index ON chapter(manga_id) WHERE user_read = 1 OR user_last_page_read != 0;
+DROP INDEX IF EXISTS history_manga_id_index;
+CREATE INDEX history_manga_id_read_at_index ON history(manga_id, read_at);

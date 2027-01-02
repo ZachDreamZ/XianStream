@@ -31,6 +31,7 @@ CREATE TABLE manga(
 );
 
 CREATE INDEX manga_user_favorite_at_index ON manga(user_favorite_at) WHERE user_favorite_at IS NOT NULL;
+CREATE INDEX manga_favorite_source_id_index ON manga(source_id) WHERE user_favorite_at IS NOT NULL;
 
 getMangaById:
 SELECT
