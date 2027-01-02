@@ -28,17 +28,17 @@ import eu.kanade.tachiyomi.ui.player.engine.LearnedOpWindow
 import eu.kanade.tachiyomi.ui.player.engine.NexusMatch
 import eu.kanade.tachiyomi.ui.player.engine.NexusSources
 import eu.kanade.tachiyomi.ui.player.engine.OfflineTransferGuard
+import eu.kanade.tachiyomi.ui.player.engine.TrackSelectorHelper
 import eu.kanade.tachiyomi.ui.player.engine.VideoCacheManager
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationPreferences
 import eu.kanade.tachiyomi.ui.player.engine.WatchProgressTracker
 import eu.kanade.tachiyomi.ui.player.engine.WatchStatsStore
 import eu.kanade.tachiyomi.ui.player.engine.WebViewStreamSniffer
 import eu.kanade.tachiyomi.ui.player.engine.fallbackVideos
-import eu.kanade.tachiyomi.ui.player.engine.nexusSourceName
-import eu.kanade.tachiyomi.ui.player.engine.streamKey
 import eu.kanade.tachiyomi.ui.player.engine.freshMirrors
+import eu.kanade.tachiyomi.ui.player.engine.nexusSourceName
 import eu.kanade.tachiyomi.ui.player.engine.providerId
-import eu.kanade.tachiyomi.ui.player.engine.TrackSelectorHelper
+import eu.kanade.tachiyomi.ui.player.engine.streamKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -254,7 +254,10 @@ class DonghuaPlayerViewModel(
                         donghuaTitle = donghua.title,
                         episodeName = ep.name,
                         video = video,
-                        recovery = IdmOfflineVideoDownloader.RecoveryEpisode(donghua.source, ep.chapterNumber.toFloat()),
+                        recovery = IdmOfflineVideoDownloader.RecoveryEpisode(
+                            donghua.source,
+                            ep.chapterNumber.toFloat(),
+                        ),
                         fallbackVideos = vids.drop(1),
                         automatic = automatic,
                     )
@@ -358,7 +361,9 @@ class DonghuaPlayerViewModel(
         val old = snapshot.activeVideo ?: return false
         if (!videoPrefs.nexusRecovery.get() || refreshedEpisode == episode.id ||
             snapshot.isPlayingOffline || old.quality.startsWith("[") || WebViewStreamSniffer.isLikelyEmbedOrPageUrl(old)
-        ) return false
+        ) {
+            return false
+        }
         refreshedEpisode = episode.id
         refreshJob = viewModelScope.launch(Dispatchers.Main) {
             val refreshed = kotlinx.coroutines.withTimeoutOrNull(8_000L) {
@@ -377,7 +382,9 @@ class DonghuaPlayerViewModel(
             val videos = current.videos.toMutableList()
             videos[current.selectedVideoIndex] = replacement
             connectionPreWarmer.putCachedVideos(episode.id, videos)
-            _state.update { it.copy(videos = videos, resumePositionMs = position, fallbackBannerMessage = "Stream refreshed") }
+            _state.update {
+                it.copy(videos = videos, resumePositionMs = position, fallbackBannerMessage = "Stream refreshed")
+            }
         }
         return true
     }
@@ -558,7 +565,8 @@ class DonghuaPlayerViewModel(
                 _state.update { st ->
                     if (st.currentEpisode?.id != episode.id) return@update st
                     val fresh = fallbackVideos.freshMirrors(
-                        st.videos, TrackSelectorHelper.parseQualityHeight(st.activeVideo?.quality.orEmpty()),
+                        st.videos,
+                        TrackSelectorHelper.parseQualityHeight(st.activeVideo?.quality.orEmpty()),
                     )
                     addedCount = fresh.size
                     if (fresh.isEmpty()) {

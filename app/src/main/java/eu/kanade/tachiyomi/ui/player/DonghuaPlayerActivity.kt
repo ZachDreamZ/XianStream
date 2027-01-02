@@ -42,9 +42,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
@@ -59,7 +56,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -114,6 +114,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -872,12 +873,14 @@ class DonghuaPlayerActivity : BaseActivity() {
                 override fun onPlayerError(error: PlaybackException) {
                     if (!latestIsPlayingOffline) {
                         val forbidden = generateSequence<Throwable>(error) { it.cause }
-                            .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                            .filterIsInstance<InvalidResponseCodeException>()
                             .any { it.responseCode == 403 }
                         if (forbidden && viewModel.refreshExpiredStream(player.currentPosition.coerceAtLeast(0L)) {
                                 if (player.playerError === error) handleStreamFailure(error)
                             }
-                        ) return
+                        ) {
+                            return
+                        }
                     }
                     handleStreamFailure(error)
                 }
@@ -910,7 +913,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                             if (!ok && player.playerError === error) {
                                 hadNetworkErrorRef.set(true)
                                 val status = generateSequence<Throwable>(error) { it.cause }
-                                    .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                                    .filterIsInstance<InvalidResponseCodeException>()
                                     .firstOrNull()?.responseCode
                                 playbackIssue = when (status) {
                                     410 -> "The host has removed this video link. Try another source."
@@ -1233,7 +1236,14 @@ class DonghuaPlayerActivity : BaseActivity() {
             viewModel.clearFallbackBanner()
         }
 
-        LaunchedEffect(episodeKey, state.activeVideo, state.selectedVideoIndex, extraSubtitles, subtitleOffsetMs, retryAttempt) {
+        LaunchedEffect(
+            episodeKey,
+            state.activeVideo,
+            state.selectedVideoIndex,
+            extraSubtitles,
+            subtitleOffsetMs,
+            retryAttempt,
+        ) {
             val video = state.activeVideo ?: return@LaunchedEffect
             playbackIssue = null
             checkingLink = false
@@ -1252,7 +1262,10 @@ class DonghuaPlayerActivity : BaseActivity() {
                         val failed = failedMirrorIndices + state.selectedVideoIndex
                         failedMirrorIndices = failed
                         val next = MirrorFailoverController.pickNextHealthyMirror(
-                            state.videos, state.selectedVideoIndex, failed, "Embed unavailable",
+                            state.videos,
+                            state.selectedVideoIndex,
+                            failed,
+                            "Embed unavailable",
                         )
                         if (next != null) {
                             onSelectQuality(next.nextIndex, state.resumePositionMs)
@@ -1884,7 +1897,9 @@ class DonghuaPlayerActivity : BaseActivity() {
                 }
             }
 
-            if (state.isLoading || ((checkingLink || isBuffering) && state.errorMessage == null && playbackIssue == null)) {
+            if (state.isLoading ||
+                ((checkingLink || isBuffering) && state.errorMessage == null && playbackIssue == null)
+            ) {
                 CircularProgressIndicator(
                     modifier = Modifier.align(Alignment.Center),
                     color = MaterialTheme.colorScheme.primary,
@@ -2757,7 +2772,10 @@ class DonghuaPlayerActivity : BaseActivity() {
                                 }
                             } else if (state.currentEpisode != null) {
                                 Button(onClick = {
-                                    viewModel.tryCrossExtensionFallback(state.resumePositionMs, forceRetry = true) { ok, msg ->
+                                    viewModel.tryCrossExtensionFallback(state.resumePositionMs, forceRetry = true) {
+                                            ok,
+                                            msg,
+                                        ->
                                         gestureBanner = GestureToast(XsIcon.BOLT, if (ok) "Backup: $msg" else msg)
                                     }
                                 }) { Text("Try other sources") }

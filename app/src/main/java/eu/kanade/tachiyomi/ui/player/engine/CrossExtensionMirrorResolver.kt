@@ -23,7 +23,13 @@ object CrossExtensionMirrorResolver {
     fun normalizeSeriesTitle(title: String): String {
         val clean = title.lowercase().replace(annotations) { note ->
             val label = note.value
-            val tags = listOfNotNull(part.find(label)?.value, season.find(label)?.value, specials.find(label)?.value, year.find(label)?.value)
+            val tags =
+                listOfNotNull(
+                    part.find(label)?.value,
+                    season.find(label)?.value,
+                    specials.find(label)?.value,
+                    year.find(label)?.value,
+                )
             tags.joinToString(" ", prefix = " ", postfix = " ")
         }.replace(part) { " part " + it.groupValues[1] + " " }
             .replace(season) { match -> " season ${seasonNumber(match)} " }

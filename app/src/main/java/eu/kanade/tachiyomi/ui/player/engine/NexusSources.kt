@@ -31,7 +31,8 @@ internal val Video.streamKey get() = (videoUrl ?: url) to headers
 internal fun List<NexusMatch>.fallbackVideos(): List<Video> = flatMap { it.videos }
     .freshMirrors(emptyList())
 
-private val dailyMotion = Regex("""^https?://(?:(?:www\.)?dailymotion\.com/(?:embed/)?video/|dai\.ly/)([a-zA-Z0-9]+)(?:[/?#_].*)?$""")
+private val dailyMotion =
+    Regex("""^https?://(?:(?:www\.)?dailymotion\.com/(?:embed/)?video/|dai\.ly/)([a-zA-Z0-9]+)(?:[/?#_].*)?$""")
 
 internal val Video.providerId get() = dailyMotion.matchEntire(url)?.groupValues?.get(1)
 

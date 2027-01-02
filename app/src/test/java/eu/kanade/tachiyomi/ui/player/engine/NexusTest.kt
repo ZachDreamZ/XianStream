@@ -17,7 +17,10 @@ class NexusTest {
         val hd = Video("https://cdn.test/hd.mp4", "720p", null)
         val full = Video("https://cdn.test/full.mp4", "1080p", null)
         assertEquals(listOf(hd, full), listOf(duplicate, full, hd).freshMirrors(listOf(old), 720))
-        assertEquals(2, MirrorFailoverController.pickNextHealthyMirror(listOf(old, full, hd), 0, emptySet(), "403")?.nextIndex)
+        assertEquals(
+            2,
+            MirrorFailoverController.pickNextHealthyMirror(listOf(old, full, hd), 0, emptySet(), "403")?.nextIndex,
+        )
     }
 
     @Test

@@ -567,7 +567,8 @@ class Downloader(
                 videos = videos,
                 quality = download.videoQuality,
                 recovery = IdmOfflineVideoDownloader.RecoveryEpisode(
-                    download.manga.source, download.chapter.chapterNumber.toFloat(),
+                    download.manga.source,
+                    download.chapter.chapterNumber.toFloat(),
                 ),
                 onProgress = { pct ->
                     progressPage.progress = pct.coerceIn(0, 99)
