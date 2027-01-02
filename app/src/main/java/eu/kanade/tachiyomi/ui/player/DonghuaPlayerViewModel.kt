@@ -17,6 +17,9 @@ import dev.zacsweers.metrox.viewmodel.ViewModelAssistedFactoryKey
 import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.domain.track.interactor.TrackChapter
+import eu.kanade.tachiyomi.data.rsi.RsiBeaconSanitizer
+import eu.kanade.tachiyomi.data.rsi.RsiEventType
+import eu.kanade.tachiyomi.data.rsi.RsiSignalClient
 import eu.kanade.tachiyomi.source.VideoSource
 import eu.kanade.tachiyomi.source.model.SubtitleTrack
 import eu.kanade.tachiyomi.source.model.Video
@@ -28,6 +31,7 @@ import eu.kanade.tachiyomi.ui.player.engine.LearnedOpWindow
 import eu.kanade.tachiyomi.ui.player.engine.NexusMatch
 import eu.kanade.tachiyomi.ui.player.engine.NexusSources
 import eu.kanade.tachiyomi.ui.player.engine.OfflineTransferGuard
+import eu.kanade.tachiyomi.ui.player.engine.PlaybackDiagnosticHistory
 import eu.kanade.tachiyomi.ui.player.engine.TrackSelectorHelper
 import eu.kanade.tachiyomi.ui.player.engine.VideoCacheManager
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationPreferences
@@ -87,6 +91,7 @@ class DonghuaPlayerViewModel(
     private val transferGuard: OfflineTransferGuard,
     private val connectionPreWarmer: ConnectionPreWarmer,
     private val videoPrefs: VideoOptimizationPreferences,
+    private val rsiSignalClient: RsiSignalClient,
 ) : ViewModel() {
 
     @AssistedFactory
@@ -125,6 +130,9 @@ class DonghuaPlayerViewModel(
     private var embedJob: Job? = null
     private var lastNexusResult: Pair<String, Boolean>? = null
 
+    @Volatile
+    private var activeSourceTagCache: String = ""
+
     init {
         loadByIds(mangaId, initialChapterId)
     }
@@ -146,6 +154,9 @@ class DonghuaPlayerViewModel(
             if (donghua == null) {
                 _state.update { it.copy(isLoading = false, errorMessage = "Donghua entry not found.") }
                 return@launch
+            }
+            activeSourceTagCache = withContext(Dispatchers.IO) {
+                RsiBeaconSanitizer.sanitizeSourceTag(sourceManager.get(donghua.source)?.name)
             }
 
             val chapters = withContext(Dispatchers.IO) {
@@ -376,9 +387,25 @@ class DonghuaPlayerViewModel(
             val current = _state.value
             if (current.currentEpisode?.id != episode.id || current.activeVideo != old) return@launch
             if (replacement == null) {
+                rsiSignalClient.record(
+                    type = RsiEventType.NEXUS_RECOVER,
+                    props = mapOf(
+                        "src" to activeSourceTag(),
+                        "ok" to false,
+                        "mode" to "refresh_403",
+                    ),
+                )
                 onExhausted()
                 return@launch
             }
+            rsiSignalClient.record(
+                type = RsiEventType.NEXUS_RECOVER,
+                props = mapOf(
+                    "src" to activeSourceTag(),
+                    "ok" to true,
+                    "mode" to "refresh_403",
+                ),
+            )
             val videos = current.videos.toMutableList()
             videos[current.selectedVideoIndex] = replacement
             connectionPreWarmer.putCachedVideos(episode.id, videos)
@@ -445,6 +472,62 @@ class DonghuaPlayerViewModel(
                 )
             }
         }
+    }
+
+    fun activeSourceTag(): String = activeSourceTagCache
+
+    fun recordPlaybackReady(ttffMs: Long, isOffline: Boolean, recovered: Boolean) {
+        rsiSignalClient.record(
+            type = RsiEventType.PLAY_OK,
+            props = mapOf(
+                "src" to activeSourceTag(),
+                "ttff" to ttffMs.coerceIn(0L, 120_000L).toInt(),
+                "off" to isOffline,
+                "rec" to recovered,
+            ),
+        )
+    }
+
+    fun recordPlaybackError(errorCode: Int, httpStatus: Int?, isOffline: Boolean) {
+        val cat = when (errorCode) {
+            2001, 2002 -> PlaybackDiagnosticHistory.Category.CONNECTION
+            2003, 2004 -> PlaybackDiagnosticHistory.Category.HTTP
+            in 2000..2999 -> PlaybackDiagnosticHistory.Category.IO
+            in 3000..3999 -> PlaybackDiagnosticHistory.Category.FORMAT
+            in 4000..4999 -> PlaybackDiagnosticHistory.Category.DECODER
+            in 6000..6999 -> PlaybackDiagnosticHistory.Category.DRM
+            else -> PlaybackDiagnosticHistory.Category.OTHER
+        }
+        val props = buildMap<String, Any?> {
+            put("src", activeSourceTag())
+            put("cat", cat.name.lowercase())
+            if (httpStatus != null) put("http", httpStatus)
+            put("off", isOffline)
+        }
+        rsiSignalClient.record(type = RsiEventType.PLAY_FAIL, props = props, flushImmediately = true)
+    }
+
+    fun recordPlaybackStall(secs: Int, isOffline: Boolean) {
+        rsiSignalClient.record(
+            type = RsiEventType.PLAY_STALL,
+            props = mapOf(
+                "src" to activeSourceTag(),
+                "secs" to secs,
+                "off" to isOffline,
+            ),
+            flushImmediately = true,
+        )
+    }
+
+    fun recordMirrorRecovery(ok: Boolean) {
+        rsiSignalClient.record(
+            type = RsiEventType.NEXUS_RECOVER,
+            props = mapOf(
+                "src" to activeSourceTag(),
+                "ok" to ok,
+                "mode" to "mirror",
+            ),
+        )
     }
 
     fun recordNexusPlayback(success: Boolean) {
@@ -589,6 +672,14 @@ class DonghuaPlayerViewModel(
                     )
                 }
                 withContext(Dispatchers.Main) {
+                    rsiSignalClient.record(
+                        type = RsiEventType.NEXUS_RECOVER,
+                        props = mapOf(
+                            "src" to activeSourceTag(),
+                            "ok" to (addedCount > 0),
+                            "mode" to "cross_ext",
+                        ),
+                    )
                     if (addedCount > 0) {
                         onResult?.invoke(true, firstSource)
                     } else {
@@ -606,6 +697,14 @@ class DonghuaPlayerViewModel(
                     }
                 }
                 withContext(Dispatchers.Main) {
+                    rsiSignalClient.record(
+                        type = RsiEventType.NEXUS_RECOVER,
+                        props = mapOf(
+                            "src" to activeSourceTag(),
+                            "ok" to false,
+                            "mode" to "cross_ext",
+                        ),
+                    )
                     onResult?.invoke(false, "No backup extension mirrors found")
                 }
             }

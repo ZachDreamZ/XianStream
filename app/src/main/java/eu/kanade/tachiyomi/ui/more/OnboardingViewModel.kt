@@ -13,6 +13,8 @@ import eu.kanade.domain.base.BasePreferences.ExtensionInstaller
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.domain.ui.model.AppTheme
 import eu.kanade.domain.ui.model.ThemeMode
+import eu.kanade.tachiyomi.data.rsi.RsiEventType
+import eu.kanade.tachiyomi.data.rsi.RsiSignalClient
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
@@ -68,6 +70,7 @@ data class OnboardingUiState(
     val autoPlayNext: Boolean = true,
     val wifiOnlyDownloads: Boolean = true,
     val idmTurboEnabled: Boolean = true,
+    val rsiAnonymousSignalsEnabled: Boolean = false,
     val readiness: OnboardingSetupReadiness = OnboardingSetupReadiness(
         catalogConnected = false,
         installedSourceCount = 0,
@@ -107,6 +110,7 @@ private data class PreferenceSnapshot(
     val autoPlayNext: Boolean = true,
     val wifiOnlyDownloads: Boolean = true,
     val idmTurboEnabled: Boolean = true,
+    val rsiAnonymousSignalsEnabled: Boolean = false,
 )
 
 @Inject
@@ -120,7 +124,10 @@ class OnboardingViewModel(
     private val getExtensionStores: GetExtensionStores,
     private val addExtensionStore: AddExtensionStore,
     private val extensionManager: ExtensionManager,
+    private val rsiSignalClient: RsiSignalClient,
 ) : ViewModel() {
+
+    private val wizardStartedAtMs = System.currentTimeMillis()
 
     private val transient = MutableStateFlow(TransientWizardState())
     private val singleInstallJobs = ConcurrentHashMap<String, Job>()
@@ -165,12 +172,14 @@ class OnboardingViewModel(
         videoOptimizationPreferences.autoPlayNextEpisode.changes(),
         videoOptimizationPreferences.autoDownloadWifiOnly.changes(),
         videoOptimizationPreferences.idmTurboEnabled.changes(),
-    ) { nexusRecovery, autoPlayNext, wifiOnlyDownloads, idmTurboEnabled ->
+        basePreferences.rsiAnonymousSignalsEnabled.changes(),
+    ) { nexusRecovery, autoPlayNext, wifiOnlyDownloads, idmTurboEnabled, rsiEnabled ->
         PlaybackToggleSnapshot(
             nexusRecovery = nexusRecovery,
             autoPlayNext = autoPlayNext,
             wifiOnlyDownloads = wifiOnlyDownloads,
             idmTurboEnabled = idmTurboEnabled,
+            rsiAnonymousSignalsEnabled = rsiEnabled,
         )
     }
 
@@ -180,6 +189,7 @@ class OnboardingViewModel(
             autoPlayNext = playback.autoPlayNext,
             wifiOnlyDownloads = playback.wifiOnlyDownloads,
             idmTurboEnabled = playback.idmTurboEnabled,
+            rsiAnonymousSignalsEnabled = playback.rsiAnonymousSignalsEnabled,
         )
     }
 
@@ -233,6 +243,7 @@ class OnboardingViewModel(
             autoPlayNext = prefs.autoPlayNext,
             wifiOnlyDownloads = prefs.wifiOnlyDownloads,
             idmTurboEnabled = prefs.idmTurboEnabled,
+            rsiAnonymousSignalsEnabled = prefs.rsiAnonymousSignalsEnabled,
             readiness = readiness,
         )
     }
@@ -258,6 +269,44 @@ class OnboardingViewModel(
             basePreferences.extensionInstaller.defaultValue()
         }
         basePreferences.extensionInstaller.set(target)
+    }
+
+    fun setRsiAnonymousSignals(enabled: Boolean) {
+        rsiSignalClient.setOptIn(enabled)
+    }
+
+    fun recordStepViewed(step: OnboardingWizardStep) {
+        rsiSignalClient.record(
+            type = RsiEventType.SETUP_STEP,
+            props = mapOf("step" to step.name.lowercase()),
+        )
+    }
+
+    fun recordSetupCompleted() {
+        val current = state.value
+        val elapsedSec = ((System.currentTimeMillis() - wizardStartedAtMs).coerceAtLeast(0L) / 1000L).toInt()
+        rsiSignalClient.record(
+            type = RsiEventType.SETUP_DONE,
+            props = mapOf(
+                "cnt" to current.readiness.installedSourceCount,
+                "storage" to current.storageConfigured,
+                "installer" to current.effectiveInstaller.name.lowercase(),
+                "secs" to elapsedSec,
+            ),
+            flushImmediately = true,
+        )
+    }
+
+    fun recordSetupQuit(step: OnboardingWizardStep) {
+        val elapsedSec = ((System.currentTimeMillis() - wizardStartedAtMs).coerceAtLeast(0L) / 1000L).toInt()
+        rsiSignalClient.record(
+            type = RsiEventType.SETUP_QUIT,
+            props = mapOf(
+                "step" to step.name.lowercase(),
+                "secs" to elapsedSec,
+            ),
+            flushImmediately = true,
+        )
     }
 
     private fun ensureInstallerConfiguredForWizard() {
@@ -613,4 +662,5 @@ private data class PlaybackToggleSnapshot(
     val autoPlayNext: Boolean,
     val wifiOnlyDownloads: Boolean,
     val idmTurboEnabled: Boolean,
+    val rsiAnonymousSignalsEnabled: Boolean,
 )

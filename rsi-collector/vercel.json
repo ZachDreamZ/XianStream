@@ -1,0 +1,9 @@
+{
+  "version": 2,
+  "rewrites": [
+    { "source": "/api/t", "destination": "/api/t.mjs" },
+    { "source": "/api/f", "destination": "/api/f.mjs" },
+    { "source": "/api/digest", "destination": "/api/digest.mjs" },
+    { "source": "/api/health", "destination": "/api/health.mjs" }
+  ]
+}

@@ -62,12 +62,19 @@ fun OnboardingScreen(
     onToggleAutoPlayNext: (Boolean) -> Unit,
     onToggleIdmTurbo: (Boolean) -> Unit,
     onToggleWifiOnlyDownloads: (Boolean) -> Unit,
+    onToggleRsiAnonymousSignals: (Boolean) -> Unit,
+    onStepViewed: (OnboardingWizardStep) -> Unit = {},
+    onQuitAtStep: (OnboardingWizardStep) -> Unit = {},
 ) {
     val slideDistance = rememberSlideDistance()
     val totalSteps = OnboardingWizardStep.entries.size
     var currentStepIndex by rememberSaveable { mutableIntStateOf(0) }
     val currentStep = OnboardingWizardStep.fromIndex(currentStepIndex)
     val isLastStep = currentStepIndex == totalSteps - 1
+
+    LaunchedEffect(currentStep) {
+        onStepViewed(currentStep)
+    }
 
     BackHandler(enabled = currentStepIndex > 0) {
         currentStepIndex--
@@ -135,7 +142,10 @@ fun OnboardingScreen(
                     totalSteps = totalSteps,
                     meta = headerMeta,
                     canClose = canClose,
-                    onClose = onClose,
+                    onClose = {
+                        onQuitAtStep(currentStep)
+                        onClose()
+                    },
                     modifier = Modifier.widthIn(max = 640.dp),
                 )
             }
@@ -204,6 +214,7 @@ fun OnboardingScreen(
                             OnboardingWizardStep.READY -> ReadyStepContent(
                                 state = state,
                                 onJumpToStep = { targetStep -> currentStepIndex = targetStep.index },
+                                onToggleRsiAnonymousSignals = onToggleRsiAnonymousSignals,
                                 onRestoreBackup = onRestoreBackup,
                             )
                         }

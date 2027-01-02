@@ -3,6 +3,8 @@ package eu.kanade.tachiyomi.ui.more
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,6 +17,7 @@ import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.core.preference.asState
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.presentation.more.MoreScreen
+import eu.kanade.presentation.more.RsiFeedbackDialog
 import eu.kanade.presentation.more.settings.screen.SettingsDataScreen
 import eu.kanade.presentation.more.settings.screen.openSettings
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -39,6 +42,7 @@ fun MoreTab() {
     val isTabletUi = isTabletUi()
     val viewModel = metroViewModel<MoreViewModel>()
     val downloadQueueState by viewModel.downloadQueueState.collectAsState()
+    var showFeedbackDialog by rememberSaveable { mutableStateOf(false) }
     MoreScreen(
         downloadQueueStateProvider = { downloadQueueState },
         downloadedOnly = viewModel.downloadedOnly,
@@ -52,9 +56,16 @@ fun MoreTab() {
             navigator.openSettings(SettingsDataScreen, isTabletUi)
         },
         onClickSettings = { navigator.openSettings(twoPane = isTabletUi) },
+        onClickFeedback = { showFeedbackDialog = true },
         onClickSupport = { navigator.push(SupportUsRoute) },
         onClickAbout = { navigator.openSettings(AboutRoute, isTabletUi) },
     )
+
+    if (showFeedbackDialog) {
+        RsiFeedbackDialog(
+            onDismissRequest = { showFeedbackDialog = false },
+        )
+    }
 
     ResultEffect<Unit>(resultKey = TopLevelRoute.More.reselectEventKey) {
         navigator.openSettings(twoPane = isTabletUi)

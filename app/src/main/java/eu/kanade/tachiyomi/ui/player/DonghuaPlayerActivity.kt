@@ -67,6 +67,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -120,8 +121,10 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
+import eu.kanade.presentation.more.RsiFeedbackDialog
 import eu.kanade.presentation.theme.TachiyomiTheme
 import eu.kanade.tachiyomi.BuildConfig
+import eu.kanade.tachiyomi.data.rsi.RsiFeedbackCategory
 import eu.kanade.tachiyomi.source.model.SubtitleTrack
 import eu.kanade.tachiyomi.source.model.Video
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
@@ -670,6 +673,13 @@ class DonghuaPlayerActivity : BaseActivity() {
         // The player listener outlives an episode. Keep its state holders stable and reset on transition.
         var failedMirrorIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
         var playbackIssue by remember { mutableStateOf<String?>(null) }
+        var showReportIssueDialog by remember { mutableStateOf(false) }
+        val episodeLoadStartedAtRef = remember { AtomicLong(android.os.SystemClock.elapsedRealtime()) }
+        val reportedReadyRef = remember { AtomicBoolean(false) }
+        LaunchedEffect(episodeKey) {
+            episodeLoadStartedAtRef.set(android.os.SystemClock.elapsedRealtime())
+            reportedReadyRef.set(false)
+        }
         var retryAttempt by remember(episodeKey) { mutableIntStateOf(0) }
         var checkingLink by remember(episodeKey) { mutableStateOf(false) }
         val latestVideos by rememberUpdatedState(state.videos)
@@ -890,6 +900,10 @@ class DonghuaPlayerActivity : BaseActivity() {
                 private fun handleStreamFailure(error: PlaybackException) {
                     viewModel.recordNexusPlayback(false)
                     diagnosticHistory.recordError(error.errorCode, latestIsPlayingOffline)
+                    val httpStatus = generateSequence<Throwable>(error) { it.cause }
+                        .filterIsInstance<InvalidResponseCodeException>()
+                        .firstOrNull()?.responseCode
+                    viewModel.recordPlaybackError(error.errorCode, httpStatus, latestIsPlayingOffline)
                     if (latestIsPlayingOffline) {
                         playbackIssue = "The downloaded file could not be opened. Try downloading this episode again."
                     } else {
@@ -903,6 +917,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                             )
                             if (failover != null) {
                                 diagnosticHistory.recordRecovery(PlaybackDiagnosticHistory.Recovery.MIRROR_SWITCH)
+                                viewModel.recordMirrorRecovery(true)
                                 failedMirrorIndices = updatedFailed
                                 onSelectQuality(failover.nextIndex, player.currentPosition.coerceAtLeast(0L))
                                 gestureBanner = GestureToast(XsIcon.BOLT, "Switched to ${failover.nextQuality}")
@@ -914,10 +929,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                         viewModel.tryCrossExtensionFallback(player.currentPosition.coerceAtLeast(0L)) { ok, _ ->
                             if (!ok && player.playerError === error) {
                                 hadNetworkErrorRef.set(true)
-                                val status = generateSequence<Throwable>(error) { it.cause }
-                                    .filterIsInstance<InvalidResponseCodeException>()
-                                    .firstOrNull()?.responseCode
-                                playbackIssue = when (status) {
+                                playbackIssue = when (httpStatus) {
                                     410 -> "The host has removed this video link. Try another source."
                                     404 -> "The video link was not found. It may have expired or been removed."
                                     403 -> "The host refused this link. It may have expired. Try another source."
@@ -957,6 +969,15 @@ class DonghuaPlayerActivity : BaseActivity() {
                         if (!checkingLink) playbackIssue = null
                         viewModel.recordNexusPlayback(true)
                         diagnosticHistory.recordRecovery(PlaybackDiagnosticHistory.Recovery.READY)
+                        if (reportedReadyRef.compareAndSet(false, true)) {
+                            val ttffMs = (android.os.SystemClock.elapsedRealtime() - episodeLoadStartedAtRef.get())
+                                .coerceAtLeast(0L)
+                            viewModel.recordPlaybackReady(
+                                ttffMs = ttffMs,
+                                isOffline = latestIsPlayingOffline,
+                                recovered = failedMirrorIndices.isNotEmpty(),
+                            )
+                        }
                         hadNetworkErrorRef.set(false)
                         durationMs = player.duration.coerceAtLeast(0L)
                         videoFormatBadge = TrackSelectorHelper.formatVideoBadge(player.videoFormat)
@@ -1086,6 +1107,7 @@ class DonghuaPlayerActivity : BaseActivity() {
             if (!isBuffering || checkingLink || state.activeVideo == null) return@LaunchedEffect
             delay(25_000L)
             if (player.playbackState == Player.STATE_BUFFERING) {
+                viewModel.recordPlaybackStall(25, state.isPlayingOffline)
                 playbackIssue = "Playback is taking longer than usual. You can wait or retry."
             }
         }
@@ -2802,9 +2824,25 @@ class DonghuaPlayerActivity : BaseActivity() {
                                 }) { Text("Try other sources") }
                             }
                         }
-                        OutlinedButton(onClick = onBack) { Text("Back to donghua") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = onBack) { Text("Back to donghua") }
+                            TextButton(onClick = { showReportIssueDialog = true }) { Text("Report issue") }
+                        }
                     }
                 }
+            }
+
+            if (showReportIssueDialog) {
+                RsiFeedbackDialog(
+                    onDismissRequest = { showReportIssueDialog = false },
+                    initialCategory = if (state.isPlayingOffline) {
+                        RsiFeedbackCategory.DOWNLOAD
+                    } else {
+                        RsiFeedbackCategory.PLAYBACK
+                    },
+                    initialSourceTag = viewModel.activeSourceTag(),
+                    diagnostics = diagnosticHistory.snapshot(),
+                )
             }
 
             val offlineStorageBytes = remember(offlineTasks, showEpisodeDrawer) {

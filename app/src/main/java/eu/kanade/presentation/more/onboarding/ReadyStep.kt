@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -66,6 +67,7 @@ import tachiyomi.presentation.core.i18n.stringResource
 internal fun ReadyStepContent(
     state: OnboardingUiState,
     onJumpToStep: (OnboardingWizardStep) -> Unit,
+    onToggleRsiAnonymousSignals: (Boolean) -> Unit,
     onRestoreBackup: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -281,6 +283,36 @@ internal fun ReadyStepContent(
                         )
                     }
                 }
+            }
+        }
+
+        // 2b. Optional opt-in self-improvement health counters (OFF by default)
+        WizardCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Help XianStream Self-Improve (Optional)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Share anonymous setup & playback health counts so broken sources get fixed faster. " +
+                            "Never collects titles, watch history, or URLs. Off by default.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = state.rsiAnonymousSignalsEnabled,
+                    onCheckedChange = onToggleRsiAnonymousSignals,
+                )
             }
         }
 

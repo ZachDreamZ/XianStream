@@ -138,8 +138,8 @@ internal fun WelcomeStepContent(
                 iconTint = MaterialTheme.colorScheme.secondary,
                 iconContainer = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
                 title = "Private & Local First",
-                description = "No analytics SDKs, no sign-ups, and full cryptographic signature " +
-                    "verification on every installed extension.",
+                description = "Zero analytics SDKs, zero tracking by default, and full cryptographic " +
+                    "signature verification on every installed extension.",
             )
         }
 

@@ -35,6 +35,20 @@ android {
         versionName = "0.21.3"
 
         buildConfigField("boolean", "UPDATER_ENABLED", "${Config.enableUpdater}")
+        val rsiEndpointRaw = (
+            providers.gradleProperty("rsiEndpointUrl").orNull
+                ?: System.getenv("XIANSTREAM_RSI_ENDPOINT")
+                ?: ""
+            )
+            .trim()
+            .trimEnd('/')
+            .takeIf {
+                it.startsWith("https://") || it.startsWith("http://127.0.0.1") || it.startsWith("http://10.0.2.2")
+            }
+            .orEmpty()
+            .replace("\\", "")
+            .replace("\"", "")
+        buildConfigField("String", "RSI_ENDPOINT_URL", "\"$rsiEndpointRaw\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

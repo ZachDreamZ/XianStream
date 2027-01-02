@@ -1,5 +1,13 @@
 # XianStream Release Notes
 
+## 1-tap in-app feedback, opt-in health counters & autonomous improvement loop
+
+- Added a 1-tap **Send feedback** dialog under **More**, **Settings → Security & privacy**, and the player's **Video unavailable** screen so broken sources, playback errors, or feature ideas can be reported in seconds with automatic URL/IP scrubbing.
+- Added an **opt-in (OFF by default)** anonymous health-counter toggle under **Settings → Security & privacy** and Step 5 of the Setup Wizard. It stays disabled by default, automatically pauses in Incognito mode, and never records series titles, episode names, watch history, URLs, or personal identifiers.
+- Connected XianStream's release pipeline and scheduled self-improvement harness to a dedicated privacy-first edge collector (`Cloudflare Workers + D1`) with strict Before → After build quality gates.
+
+---
+
 ## Redesigned 5-step Setup Wizard with 1-tap donghua sources
 
 - Replaced the old blank onboarding with a guided 5-step Setup Wizard (**Welcome → Sources → Storage → Experience → Ready**) so new users land directly into live donghua instead of an empty screen.

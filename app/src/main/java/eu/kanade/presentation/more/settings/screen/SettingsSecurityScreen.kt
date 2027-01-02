@@ -3,11 +3,17 @@ package eu.kanade.presentation.more.settings.screen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.fragment.app.FragmentActivity
+import eu.kanade.domain.base.BasePreferences
+import eu.kanade.presentation.more.RsiFeedbackDialog
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
+import eu.kanade.tachiyomi.data.rsi.RsiSignalClient
 import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.authenticate
 import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.isAuthenticationSupported
 import kotlinx.serialization.Serializable
@@ -29,7 +35,53 @@ data object SettingsSecurityScreen : SearchableSettings {
     override fun getPreferences(): List<Preference> {
         val context = LocalContext.current
         val securityPreferences = remember { context.appGraph.securityPreferences }
-        return listOf(getSecurityGroup(securityPreferences))
+        val basePreferences = remember { context.appGraph.basePreferences }
+        val rsiSignalClient = remember { context.appGraph.rsiSignalClient }
+        var showFeedbackDialog by rememberSaveable { mutableStateOf(false) }
+
+        if (showFeedbackDialog) {
+            RsiFeedbackDialog(
+                onDismissRequest = { showFeedbackDialog = false },
+            )
+        }
+
+        return listOf(
+            getSecurityGroup(securityPreferences),
+            getImprovementGroup(
+                basePreferences = basePreferences,
+                rsiSignalClient = rsiSignalClient,
+                onOpenFeedback = { showFeedbackDialog = true },
+            ),
+        )
+    }
+
+    @Composable
+    private fun getImprovementGroup(
+        basePreferences: BasePreferences,
+        rsiSignalClient: RsiSignalClient,
+        onOpenFeedback: () -> Unit,
+    ): Preference.PreferenceGroup {
+        return Preference.PreferenceGroup(
+            title = "App Improvement (Optional)",
+            preferenceItems = listOf(
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = basePreferences.rsiAnonymousSignalsEnabled,
+                    title = "Share anonymous health counters",
+                    subtitle = "OFF by default. Sends only anonymized setup, playback, and download health " +
+                        "counts so XianStream can automatically detect and fix broken sources. Never sends " +
+                        "watch history, titles, or URLs.",
+                    onValueChanged = { enabled ->
+                        rsiSignalClient.setOptIn(enabled)
+                        true
+                    },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = "Send feedback or report issue",
+                    subtitle = "Submit a bug report or feature idea directly into XianStream's improvement loop",
+                    onClick = onOpenFeedback,
+                ),
+            ),
+        )
     }
 
     @Composable

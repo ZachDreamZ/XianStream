@@ -1,0 +1,16 @@
+name = "xianstream-rsi-collector"
+main = "src/worker.mjs"
+compatibility_date = "2026-01-01"
+
+# 1. Create free D1 database:
+#      npx wrangler d1 create xianstream-rsi
+# 2. Paste the returned database_id below and run:
+#      npx wrangler d1 execute xianstream-rsi --remote --file=./schema.sql
+# 3. Set your secret read token for /api/digest:
+#      npx wrangler secret put RSI_READ_TOKEN
+# 4. Deploy:
+#      npx wrangler deploy
+[[d1_databases]]
+binding = "RSI_DB"
+database_name = "xianstream-rsi"
+database_id = "b1c11373-b735-4807-a7aa-893d2f17e655"

@@ -12,6 +12,16 @@ build
 # Configuration files
 keystore.properties
 local.properties
+.env.rsi
+
+# RSI local snapshots & dev store
+tools/rsi/history/
+tools/rsi/__pycache__/
+*.pyc
+local-rsi-store.json
+rsi-collector/local-rsi-store.json
+.wrangler/
+rsi-collector/.wrangler/
 
 # macOS specific files
 .DS_Store

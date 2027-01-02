@@ -1,0 +1,13 @@
+{
+  "name": "xianstream-rsi-collector",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Privacy-first, zero-SDK friction telemetry and 1-tap feedback collector for XianStream's Recursive Self-Improvement loop.",
+  "scripts": {
+    "test": "node --test test/collector.test.mjs",
+    "dev:local": "node src/local-server.mjs --port 8787",
+    "deploy:cf": "npx wrangler deploy",
+    "deploy:vercel": "npx vercel --prod"
+  }
+}

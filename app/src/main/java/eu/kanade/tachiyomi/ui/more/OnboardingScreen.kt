@@ -29,6 +29,7 @@ fun OnboardingScreen() {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     val finishOnboarding: () -> Unit = {
+        viewModel.recordSetupCompleted()
         basePreferences.shownOnboardingFlow.set(true)
         navigator.pop()
     }
@@ -67,5 +68,8 @@ fun OnboardingScreen() {
         onToggleAutoPlayNext = viewModel::setAutoPlayNext,
         onToggleIdmTurbo = viewModel::setIdmTurboEnabled,
         onToggleWifiOnlyDownloads = viewModel::setWifiOnlyDownloads,
+        onToggleRsiAnonymousSignals = viewModel::setRsiAnonymousSignals,
+        onStepViewed = viewModel::recordStepViewed,
+        onQuitAtStep = viewModel::recordSetupQuit,
     )
 }

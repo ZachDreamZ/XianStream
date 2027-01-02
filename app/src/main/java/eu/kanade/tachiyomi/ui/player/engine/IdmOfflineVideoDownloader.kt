@@ -4,6 +4,8 @@ import android.content.Context
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
+import eu.kanade.tachiyomi.data.rsi.RsiEventType
+import eu.kanade.tachiyomi.data.rsi.RsiSignalClient
 import eu.kanade.tachiyomi.source.model.SubtitleTrack
 import eu.kanade.tachiyomi.source.model.Video
 import kotlinx.coroutines.CancellationException
@@ -113,6 +115,7 @@ class IdmOfflineVideoDownloader(
     private val preferences: VideoOptimizationPreferences,
     private val transferGuard: OfflineTransferGuard,
     private val nexus: NexusSources,
+    private val rsiSignalClient: RsiSignalClient,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<Long, Job>()
@@ -248,6 +251,7 @@ class IdmOfflineVideoDownloader(
             }
         }
 
+        val startedAtMs = System.currentTimeMillis()
         val initialTask = OfflineDownloadTask(
             episodeId = episodeId,
             donghuaTitle = donghuaTitle,
@@ -344,6 +348,7 @@ class IdmOfflineVideoDownloader(
             }
         }
 
+        val startedAtMs = System.currentTimeMillis()
         val initialTask = OfflineDownloadTask(
             episodeId = episodeId,
             donghuaTitle = donghuaTitle,
@@ -466,6 +471,16 @@ class IdmOfflineVideoDownloader(
             )
             _completedVersion.update { it + 1L }
             onProgress(100)
+            val elapsedSec = ((System.currentTimeMillis() - startedAtMs).coerceAtLeast(0L) / 1000L).toInt()
+            val sizeMb = (finalFile.length() / (1024L * 1024L)).toInt()
+            rsiSignalClient.record(
+                type = RsiEventType.DL_OK,
+                props = mapOf(
+                    "mb" to sizeMb,
+                    "secs" to elapsedSec,
+                    "hls" to finalFile.extension.equals("ts", ignoreCase = true),
+                ),
+            )
             return finalFile
         } catch (e: OfflineTransferPaused) {
             _tasks.update { map ->
@@ -494,6 +509,22 @@ class IdmOfflineVideoDownloader(
             throw e
         } catch (e: Throwable) {
             logcat(LogPriority.ERROR, e) { "IDM offline download failed for episode $episodeId" }
+            val errMsg = e.message.orEmpty().lowercase()
+            val cat = when {
+                "integrity" in errMsg -> "integrity"
+                "403" in errMsg || "404" in errMsg || "410" in errMsg || "http" in errMsg -> "http"
+                e is IOException -> "io"
+                else -> "other"
+            }
+            val httpCode = Regex("""\b(4\d\d|5\d\d)\b""").find(errMsg)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            rsiSignalClient.record(
+                type = RsiEventType.DL_FAIL,
+                props = buildMap {
+                    put("cat", cat)
+                    if (httpCode != null) put("http", httpCode)
+                },
+                flushImmediately = true,
+            )
             _tasks.update { map ->
                 val current = map[episodeId] ?: initialTask
                 map + (

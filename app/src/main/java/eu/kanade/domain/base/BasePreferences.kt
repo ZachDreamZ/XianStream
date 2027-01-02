@@ -50,4 +50,30 @@ class BasePreferences(
         Preference.appStateKey("skipped_app_update"),
         "",
     )
+
+    /**
+     * Opt-in anonymous friction counters for the XianStream RSI loop.
+     * Strictly OFF by default to honor Zero Telemetry out of the box.
+     */
+    val rsiAnonymousSignalsEnabled: Preference<Boolean> = preferenceStore.getBoolean(
+        "pref_rsi_anonymous_signals_enabled",
+        false,
+    )
+
+    /**
+     * Ephemeral random base32 token created only when [rsiAnonymousSignalsEnabled] is enabled,
+     * and wiped immediately when turned off.
+     */
+    val rsiAnonymousToken: Preference<String> = preferenceStore.getString(
+        Preference.appStateKey("rsi_anonymous_token"),
+        "",
+    )
+
+    /**
+     * Optional override URL for a self-hosted or local XianStream RSI collector endpoint.
+     */
+    val rsiEndpointOverride: Preference<String> = preferenceStore.getString(
+        "pref_rsi_endpoint_override",
+        "",
+    )
 }
