@@ -750,16 +750,24 @@ private fun LazyListScope.sharedChapterItems(
                 MissingChapterCountListItem(count = item.count)
             }
             is ChapterList.Item -> {
+                val missingTitle = item.chapter.hasMissingEpisodeTitle(manga.title)
+                val number = when {
+                    missingTitle -> item.chapter.episodeLabelNumber()
+                    manga.displayMode == Manga.CHAPTER_DISPLAY_NUMBER && item.chapter.isRecognizedNumber ->
+                        formatChapterNumber(item.chapter.chapterNumber)
+                    else -> null
+                }
                 MangaChapterListItem(
-                    title = if (manga.displayMode == Manga.CHAPTER_DISPLAY_NUMBER) {
-                        stringResource(
-                            MR.strings.display_mode_chapter,
-                            formatChapterNumber(item.chapter.chapterNumber),
-                        )
-                    } else {
-                        episodeListTitle(manga.title, item.chapter.name)
+                    title = when {
+                        number != null -> stringResource(MR.strings.display_mode_chapter, number)
+                        missingTitle -> stringResource(MR.strings.unnumbered_episode_item, item.chapter.sourceOrder + 1)
+                        else -> episodeListTitle(manga.title, item.chapter.name)
                     },
-                    date = relativeDateText(item.chapter.dateUpload),
+                    date = if (item.chapter.hasEstimatedEpisodeDate()) {
+                        null
+                    } else {
+                        relativeDateText(item.chapter.dateUpload)
+                    },
                     readProgress = item.chapter.lastPageRead
                         .takeIf { !item.chapter.read && it > 0L }
                         ?.let { "Paused · ${SmartSkipController.formatVideoTimestamp(it.toLong())}" },
