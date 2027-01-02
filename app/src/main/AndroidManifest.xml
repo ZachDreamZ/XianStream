@@ -28,12 +28,14 @@
     <queries>
         <package android:name="app.xianstream.extension.all.anime4i" />
         <package android:name="app.xianstream.extension.all.animekhor" />
+        <package android:name="app.xianstream.extension.all.animexin" />
         <package android:name="app.xianstream.extension.all.donghuafans" />
         <package android:name="app.xianstream.extension.all.donghuakai" />
         <package android:name="app.xianstream.extension.all.donghuastream" />
         <package android:name="app.xianstream.extension.all.luciferdonghua" />
         <package android:name="app.xianstream.extension.all.misterdonghua" />
         <package android:name="app.xianstream.extension.all.mydonghua" />
+        <package android:name="app.xianstream.extension.all.naruldonghua" />
     </queries>
 
     <application
