@@ -68,6 +68,8 @@ object VideoOptimizationEngine {
             val paramsBuilder = buildUponParameters()
                 .setAllowVideoMixedMimeTypeAdaptiveness(true)
                 .setAllowVideoNonSeamlessAdaptiveness(true)
+                .setPreferredTextLanguages("en", "eng")
+                .setSelectUndeterminedTextLanguage(false)
             if (preferences.losslessQualityLock.get()) {
                 paramsBuilder
                     .setForceHighestSupportedBitrate(true)

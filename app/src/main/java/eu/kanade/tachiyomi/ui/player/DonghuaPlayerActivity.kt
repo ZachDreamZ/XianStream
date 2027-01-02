@@ -666,6 +666,7 @@ class DonghuaPlayerActivity : BaseActivity() {
         val audioSyncOffsetRef = remember { AtomicInteger(audioSyncOffsetMs) }
         var subtitleOffsetMs by remember { mutableIntStateOf(0) }
         var extraSubtitles by remember(episodeKey) { mutableStateOf<List<SubtitleTrack>>(emptyList()) }
+        var userSelectedSubtitle by remember(episodeKey) { mutableStateOf(false) }
         // The player listener outlives an episode. Keep its state holders stable and reset on transition.
         var failedMirrorIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
         var playbackIssue by remember { mutableStateOf<String?>(null) }
@@ -805,6 +806,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                     } else {
                         styledAssCues = emptyList()
                         extraSubtitles = extraSubtitles + SubtitleTrack(url = uri.toString(), lang = label)
+                        userSelectedSubtitle = true
                         subtitlesEnabled = true
                         gestureBanner = GestureToast(null, "Loaded Sub: $label")
                     }
@@ -1318,6 +1320,10 @@ class DonghuaPlayerActivity : BaseActivity() {
             val mediaItem = withContext(Dispatchers.IO) {
                 buildMediaItem(video, state.currentEpisode?.id, extraSubtitles, subtitleOffsetMs)
             }
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .build()
             if (seekTargetMs > 0L) {
                 player.setMediaItem(mediaItem, seekTargetMs)
             } else {
@@ -1337,6 +1343,10 @@ class DonghuaPlayerActivity : BaseActivity() {
             bufferedPositionMs = 0L
             durationMs = 0L
             scrubPreviewBitmap = null
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .build()
         }
 
         // Queue preloaded next episode directly into ExoPlayer playlist for <150ms gapless transition
@@ -1422,6 +1432,15 @@ class DonghuaPlayerActivity : BaseActivity() {
                 .buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subtitlesEnabled)
                 .build()
+        }
+
+        // Prefer English subtitles by default and avoid auto-selecting foreign tracks over hardsubs
+        LaunchedEffect(player, tracksRevision, subtitlesEnabled, userSelectedSubtitle) {
+            TrackSelectorHelper.applyPreferredSubtitleTrack(
+                player = player,
+                subtitlesEnabled = subtitlesEnabled,
+                hasUserChoice = userSelectedSubtitle,
+            )
         }
 
         // Apply Cinema Audio DSP preset & 200% Loudness Boost
@@ -2707,11 +2726,13 @@ class DonghuaPlayerActivity : BaseActivity() {
                     showQualitySheet = false
                 },
                 onDisableSubtitles = {
+                    userSelectedSubtitle = true
                     subtitlesEnabled = false
                     gestureBanner = GestureToast(null, "SUBTITLES: OFF")
                     showQualitySheet = false
                 },
                 onSelectSubtitleTrack = { label ->
+                    userSelectedSubtitle = true
                     subtitlesEnabled = true
                     gestureBanner = GestureToast(null, "SUB: ${label.uppercase()}")
                     showQualitySheet = false
@@ -2830,8 +2851,20 @@ class DonghuaPlayerActivity : BaseActivity() {
         subtitleOffsetMs: Int = 0,
     ): MediaItem {
         val streamUrl = video.videoUrl ?: video.url
+        val isLocalOrOffline = streamUrl.startsWith("file:", ignoreCase = true) ||
+            streamUrl.startsWith("content:", ignoreCase = true)
+        val scrapedCount = video.subtitleTracks.size
+        val defaultScrapedIndex = if (extraSubtitles.isEmpty()) {
+            TrackSelectorHelper.pickDefaultSubtitleIndex(
+                langs = video.subtitleTracks.map { it.lang },
+                allowSingleGenericFallback = isLocalOrOffline,
+            )
+        } else {
+            null
+        }
         val allSubs = video.subtitleTracks + extraSubtitles
-        val subtitleConfigs = allSubs.map { sub ->
+        val lastIndex = allSubs.lastIndex
+        val subtitleConfigs = allSubs.mapIndexed { idx, sub ->
             val ext = sub.url.lowercase().substringBefore('?').substringAfterLast('.')
             val mimeType = when (ext) {
                 "vtt" -> MimeTypes.TEXT_VTT
@@ -2858,10 +2891,25 @@ class DonghuaPlayerActivity : BaseActivity() {
             } else {
                 rawUri
             }
+            val isExtra = idx >= scrapedCount
+            val meta = TrackSelectorHelper.normalizeSubtitleMeta(
+                rawLanguage = sub.lang,
+                fallbackIndex = idx + 1,
+            )
+            val selectionFlags = when {
+                isExtra && idx == lastIndex -> C.SELECTION_FLAG_DEFAULT
+                !isExtra && idx == defaultScrapedIndex -> C.SELECTION_FLAG_DEFAULT
+                else -> 0
+            }
             MediaItem.SubtitleConfiguration.Builder(finalUri)
                 .setMimeType(mimeType)
-                .setLanguage(sub.lang)
-                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                .setLabel(meta.label)
+                .apply {
+                    if (meta.languageCode != null) {
+                        setLanguage(meta.languageCode)
+                    }
+                }
+                .setSelectionFlags(selectionFlags)
                 .build()
         }
         return MediaItem.Builder()

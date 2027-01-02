@@ -901,7 +901,7 @@ internal fun BoxScope.QualityResolutionSheet(
                     ) {
                         audioTracks.forEach { track ->
                             JadeCinemaPill(
-                                label = track.label.take(14).uppercase(),
+                                label = track.label.ifBlank { "Audio" }.take(20).uppercase(),
                                 accent = if (track.isSelected) PillAccent.JADE else PillAccent.NEUTRAL,
                                 onClick = {
                                     TrackSelectorHelper.selectMediaTrack(player, track)
@@ -928,7 +928,7 @@ internal fun BoxScope.QualityResolutionSheet(
                         )
                         subTracks.forEach { track ->
                             JadeCinemaPill(
-                                label = track.label.take(14).uppercase(),
+                                label = track.label.ifBlank { "Sub" }.take(20).uppercase(),
                                 accent = if (subtitlesEnabled && track.isSelected) {
                                     PillAccent.JADE
                                 } else {

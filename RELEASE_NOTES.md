@@ -1,5 +1,13 @@
 # XianStream Release Notes
 
+## English subtitle default & readable track labels
+
+- Episodes with multiple subtitle tracks now default to English (preferring human English over auto-generated English) instead of defaulting to the first listed foreign language.
+- Episodes with burned-in English hardsubs no longer auto-enable non-English scraped tracks such as Vietnamese, French, or Indonesian unless you pick them manually.
+- Fixed blank subtitle pills in **Quality & 60 FPS → Subtitles** by normalizing localized language names, collapsing duplicate HLS/external tracks, and storing clean language tags on downloaded offline sidecars.
+
+---
+
 ## Episode list readability
 
 - Episode numbers now appear first when a title repeats the series name. Long titles wrap instead of getting cut off.
