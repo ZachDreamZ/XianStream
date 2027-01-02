@@ -42,6 +42,9 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
@@ -161,7 +164,6 @@ import eu.kanade.tachiyomi.ui.player.engine.TrackSelectorHelper
 import eu.kanade.tachiyomi.ui.player.engine.VideoOptimizationEngine
 import eu.kanade.tachiyomi.ui.player.engine.WarmFilterPreset
 import eu.kanade.tachiyomi.ui.player.engine.WebViewStreamSniffer
-import eu.kanade.tachiyomi.ui.player.engine.streamKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -665,7 +667,9 @@ class DonghuaPlayerActivity : BaseActivity() {
         var extraSubtitles by remember(episodeKey) { mutableStateOf<List<SubtitleTrack>>(emptyList()) }
         // The player listener outlives an episode. Keep its state holders stable and reset on transition.
         var failedMirrorIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
-        var playbackFailed by remember { mutableStateOf(false) }
+        var playbackIssue by remember { mutableStateOf<String?>(null) }
+        var retryAttempt by remember(episodeKey) { mutableIntStateOf(0) }
+        var checkingLink by remember(episodeKey) { mutableStateOf(false) }
         val latestVideos by rememberUpdatedState(state.videos)
         val latestSelectedVideoIndex by rememberUpdatedState(state.selectedVideoIndex)
         val latestIsPlayingOffline by rememberUpdatedState(state.isPlayingOffline)
@@ -866,9 +870,24 @@ class DonghuaPlayerActivity : BaseActivity() {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    if (!latestIsPlayingOffline) {
+                        val forbidden = generateSequence<Throwable>(error) { it.cause }
+                            .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                            .any { it.responseCode == 403 }
+                        if (forbidden && viewModel.refreshExpiredStream(player.currentPosition.coerceAtLeast(0L)) {
+                                if (player.playerError === error) handleStreamFailure(error)
+                            }
+                        ) return
+                    }
+                    handleStreamFailure(error)
+                }
+
+                private fun handleStreamFailure(error: PlaybackException) {
                     viewModel.recordNexusPlayback(false)
                     diagnosticHistory.recordError(error.errorCode, latestIsPlayingOffline)
-                    if (!latestIsPlayingOffline) {
+                    if (latestIsPlayingOffline) {
+                        playbackIssue = "The downloaded file could not be opened. Try downloading this episode again."
+                    } else {
                         val updatedFailed = failedMirrorIndices + latestSelectedVideoIndex
                         if (latestVideos.size > 1) {
                             val failover = MirrorFailoverController.pickNextHealthyMirror(
@@ -890,7 +909,15 @@ class DonghuaPlayerActivity : BaseActivity() {
                         viewModel.tryCrossExtensionFallback(player.currentPosition.coerceAtLeast(0L)) { ok, _ ->
                             if (!ok && player.playerError === error) {
                                 hadNetworkErrorRef.set(true)
-                                playbackFailed = true
+                                val status = generateSequence<Throwable>(error) { it.cause }
+                                    .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                                    .firstOrNull()?.responseCode
+                                playbackIssue = when (status) {
+                                    410 -> "The host has removed this video link. Try another source."
+                                    404 -> "The video link was not found. It may have expired or been removed."
+                                    403 -> "The host refused this link. It may have expired. Try another source."
+                                    else -> "This stream couldn't play. Check your connection or try another source."
+                                }
                             }
                         }
                     }
@@ -922,7 +949,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     isBuffering = playbackState == Player.STATE_BUFFERING
                     if (playbackState == Player.STATE_READY) {
-                        playbackFailed = false
+                        if (!checkingLink) playbackIssue = null
                         viewModel.recordNexusPlayback(true)
                         diagnosticHistory.recordRecovery(PlaybackDiagnosticHistory.Recovery.READY)
                         hadNetworkErrorRef.set(false)
@@ -1049,9 +1076,18 @@ class DonghuaPlayerActivity : BaseActivity() {
             }
         }
 
+        // A single mirror (or the last one left) can buffer indefinitely without an error.
+        LaunchedEffect(isBuffering, episodeKey, state.activeVideo, retryAttempt, checkingLink) {
+            if (!isBuffering || checkingLink || state.activeVideo == null) return@LaunchedEffect
+            delay(25_000L)
+            if (player.playbackState == Player.STATE_BUFFERING) {
+                playbackIssue = "Playback is taking longer than usual. You can wait or retry."
+            }
+        }
+
         // Auto-failover watchdog: if online stream stalls buffering >8s, hot-swap to next healthy mirror
         LaunchedEffect(isBuffering, episodeKey, state.selectedVideoIndex, state.videos.size) {
-            if (!isBuffering || state.isPlayingOffline || state.videos.size <= 1) return@LaunchedEffect
+            if (!isBuffering || checkingLink || state.isPlayingOffline || state.videos.size <= 1) return@LaunchedEffect
             delay(MirrorFailoverController.STALL_FAILOVER_THRESHOLD_MS)
             if (MirrorFailoverController.shouldTriggerStallFailover(
                     isBuffering = isBuffering,
@@ -1197,26 +1233,38 @@ class DonghuaPlayerActivity : BaseActivity() {
             viewModel.clearFallbackBanner()
         }
 
-        val sniffAttempts = remember(episodeKey) { mutableSetOf<Pair<String, Headers?>>() }
-        var sniffRetryNonce by remember(episodeKey) { mutableIntStateOf(0) }
-
-        // Load active video, external/shifted subtitles, and parallel HLS prefetcher
-        LaunchedEffect(state.activeVideo, extraSubtitles, subtitleOffsetMs, sniffRetryNonce) {
+        LaunchedEffect(episodeKey, state.activeVideo, state.selectedVideoIndex, extraSubtitles, subtitleOffsetMs, retryAttempt) {
             val video = state.activeVideo ?: return@LaunchedEffect
-            playbackFailed = false
+            playbackIssue = null
+            checkingLink = false
             val rawUrl = video.videoUrl ?: video.url
             if (!state.isPlayingOffline &&
-                WebViewStreamSniffer.isLikelyEmbedOrPageUrl(video) &&
-                sniffAttempts.add(video.streamKey)
+                WebViewStreamSniffer.isLikelyEmbedOrPageUrl(video)
             ) {
-                gestureBanner = GestureToast(XsIcon.BOLT, "Sniffing ${video.quality}...")
+                player.pause()
+                checkingLink = true
                 viewModel.sniffAndSelectEmbedVideo(
                     index = state.selectedVideoIndex,
                     // The player may not have a media item yet. Keep the episode's pending seek.
                     preservePositionMs = state.resumePositionMs,
                 ) { ok, _ ->
                     if (!ok) {
-                        sniffRetryNonce++
+                        val failed = failedMirrorIndices + state.selectedVideoIndex
+                        failedMirrorIndices = failed
+                        val next = MirrorFailoverController.pickNextHealthyMirror(
+                            state.videos, state.selectedVideoIndex, failed, "Embed unavailable",
+                        )
+                        if (next != null) {
+                            onSelectQuality(next.nextIndex, state.resumePositionMs)
+                        } else {
+                            viewModel.tryCrossExtensionFallback(state.resumePositionMs) { found, _ ->
+                                if (!found) {
+                                    checkingLink = false
+                                    playbackIssue = "No working video link was found. The video may have been " +
+                                        "removed or the host may be temporarily unavailable."
+                                }
+                            }
+                        }
                     }
                 }
                 return@LaunchedEffect
@@ -1269,7 +1317,7 @@ class DonghuaPlayerActivity : BaseActivity() {
         // Reset transient scrub & seekbar state cleanly whenever switching episodes
         LaunchedEffect(episodeKey) {
             failedMirrorIndices = emptySet()
-            playbackFailed = false
+            playbackIssue = null
             isScrubbing = false
             gestureSeekPreviewMs = null
             currentPositionMs = 0L
@@ -1836,7 +1884,7 @@ class DonghuaPlayerActivity : BaseActivity() {
                 }
             }
 
-            if (state.isLoading || (isBuffering && state.errorMessage == null)) {
+            if (state.isLoading || ((checkingLink || isBuffering) && state.errorMessage == null && playbackIssue == null)) {
                 CircularProgressIndicator(
                     modifier = Modifier.align(Alignment.Center),
                     color = MaterialTheme.colorScheme.primary,
@@ -2659,76 +2707,63 @@ class DonghuaPlayerActivity : BaseActivity() {
                 },
             )
 
-            if (state.errorMessage != null || (playbackFailed && !showQualitySheet)) {
+            val issue = state.errorMessage ?: playbackIssue
+            if (issue != null && !showQualitySheet && !state.isLoading) {
                 Surface(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(24.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0xEE141C1F),
+                    modifier = Modifier.align(Alignment.Center).padding(16.dp).widthIn(max = 440.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color(0xFA141C1F),
                 ) {
                     Column(
-                        modifier = Modifier.padding(24.dp),
+                        modifier = Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
-                            text = "Playback Unavailable",
-                            style = MaterialTheme.typography.titleMedium,
+                            text = if (state.isPlayingOffline) "Download unavailable" else "Video unavailable",
+                            style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.secondary,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text =
-                            state.errorMessage ?: "No streams responded. Try another source or retry this stream.",
+                            text = issue,
+                            textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color(0xFFE6ECEA),
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (state.errorMessage == null) {
-                                OutlinedButton(
-                                    onClick = {
+                                Button(onClick = {
+                                    failedMirrorIndices = emptySet()
+                                    playbackIssue = null
+                                    val video = state.activeVideo
+                                    if (video != null && !state.isPlayingOffline &&
+                                        WebViewStreamSniffer.isLikelyEmbedOrPageUrl(video)
+                                    ) {
+                                        retryAttempt++
+                                    } else {
+                                        player.stop()
+                                        player.prepare()
+                                        player.play()
+                                        retryAttempt++
+                                    }
+                                }) { Text("Retry") }
+                                if (!state.isPlayingOffline) {
+                                    OutlinedButton(onClick = {
                                         isLocked = false
                                         showQualitySheet = true
                                         viewModel.findSources(null)
-                                    },
-                                ) {
-                                    Text("Find sources")
+                                    }) { Text("Find sources") }
                                 }
-                                Button(
-                                    onClick = {
-                                        failedMirrorIndices = emptySet()
-                                        playbackFailed = false
-                                        player.prepare()
-                                        player.play()
-                                    },
-                                ) {
-                                    Text("Retry")
-                                }
-                            } else {
-                                OutlinedButton(
-                                    onClick = {
-                                        viewModel.tryCrossExtensionFallback(state.resumePositionMs, forceRetry = true) {
-                                                ok,
-                                                msg,
-                                            ->
-                                            gestureBanner = GestureToast(XsIcon.BOLT, if (ok) "Backup: $msg" else msg)
-                                        }
-                                    },
-                                ) {
-                                    Text("Try Other Extensions", color = MaterialTheme.colorScheme.secondary)
-                                }
-                            }
-                            Button(
-                                onClick = onBack,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                ),
-                            ) {
-                                Text("Back to Donghua")
+                            } else if (state.currentEpisode != null) {
+                                Button(onClick = {
+                                    viewModel.tryCrossExtensionFallback(state.resumePositionMs, forceRetry = true) { ok, msg ->
+                                        gestureBanner = GestureToast(XsIcon.BOLT, if (ok) "Backup: $msg" else msg)
+                                    }
+                                }) { Text("Try other sources") }
                             }
                         }
+                        OutlinedButton(onClick = onBack) { Text("Back to donghua") }
                     }
                 }
             }

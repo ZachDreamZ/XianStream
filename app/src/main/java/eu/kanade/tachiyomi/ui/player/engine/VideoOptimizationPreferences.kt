@@ -17,6 +17,8 @@ class VideoOptimizationPreferences(
     preferenceStore: PreferenceStore,
 ) {
     /** Enable IDM v3 adaptive parallel multi-connection byte-range & HLS segment prefetching */
+    val nexusRecovery = preferenceStore.getBoolean("video_nexus_recovery", true)
+
     val idmTurboEnabled: Preference<Boolean> =
         preferenceStore.getBoolean("video_idm_turbo_enabled", true)
 

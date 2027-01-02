@@ -552,10 +552,7 @@ class Downloader(
             transferGuard.requireNetwork()
             val videoSource = download.source as VideoSource
             val videos = videoSource.getVideoList(download.chapter.toSChapter())
-            if (videos.isEmpty()) {
-                throw Exception("No playable video streams found for ${download.chapter.name}")
-            }
-            val primaryUrl = videos.first().videoUrl ?: videos.first().url
+            val primaryUrl = videos.firstOrNull()?.let { it.videoUrl ?: it.url } ?: download.chapter.url
             val progressPage = Page(index = 0, url = primaryUrl, imageUrl = primaryUrl).apply {
                 status = Page.State.DownloadImage
                 progress = 0
@@ -569,6 +566,9 @@ class Downloader(
                 episodeName = download.chapter.name,
                 videos = videos,
                 quality = download.videoQuality,
+                recovery = IdmOfflineVideoDownloader.RecoveryEpisode(
+                    download.manga.source, download.chapter.chapterNumber.toFloat(),
+                ),
                 onProgress = { pct ->
                     progressPage.progress = pct.coerceIn(0, 99)
                     notifier.onProgressChange(download)

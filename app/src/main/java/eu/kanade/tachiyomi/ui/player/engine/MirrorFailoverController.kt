@@ -19,7 +19,7 @@ object MirrorFailoverController {
 
     /**
      * Picks the next untried mirror from [videos], excluding [currentIndex] and [failedIndices].
-     * Prefers the highest-resolution remaining mirror so quality stays crisp after failover.
+     * Prefers the current resolution, then the highest remaining resolution so quality stays crisp after failover.
      */
     fun pickNextHealthyMirror(
         videos: List<Video>,
@@ -32,8 +32,10 @@ object MirrorFailoverController {
         val candidates = videos.indices.filter { it !in excluded }
         if (candidates.isEmpty()) return null
 
+        val preferred = TrackSelectorHelper.parseQualityHeight(videos.getOrNull(currentIndex)?.quality.orEmpty())
         val bestIdx = candidates.maxWithOrNull(
-            compareBy<Int> { TrackSelectorHelper.parseQualityHeight(videos[it].quality) }
+            compareBy<Int> { preferred > 0 && TrackSelectorHelper.parseQualityHeight(videos[it].quality) == preferred }
+                .thenBy { TrackSelectorHelper.parseQualityHeight(videos[it].quality) }
                 .thenBy { if (TrackSelectorHelper.isSixtyFpsLabel(videos[it].quality)) 1 else 0 }
                 .thenByDescending { it },
         ) ?: candidates.first()

@@ -36,6 +36,9 @@ import eu.kanade.tachiyomi.ui.player.engine.WebViewStreamSniffer
 import eu.kanade.tachiyomi.ui.player.engine.fallbackVideos
 import eu.kanade.tachiyomi.ui.player.engine.nexusSourceName
 import eu.kanade.tachiyomi.ui.player.engine.streamKey
+import eu.kanade.tachiyomi.ui.player.engine.freshMirrors
+import eu.kanade.tachiyomi.ui.player.engine.providerId
+import eu.kanade.tachiyomi.ui.player.engine.TrackSelectorHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -202,13 +205,13 @@ class DonghuaPlayerViewModel(
         val donghua = _state.value.donghua ?: return
         val episode = _state.value.currentEpisode ?: return
         val activeVideo = _state.value.activeVideo ?: return
-        val activeKey = activeVideo.videoUrl ?: activeVideo.url
-        val fallbacks = _state.value.videos.filter { (it.videoUrl ?: it.url) != activeKey }
+        val fallbacks = _state.value.videos.filter { it.streamKey != activeVideo.streamKey }
         offlineDownloader.startDownload(
             episodeId = episode.id,
             donghuaTitle = donghua.title,
             episodeName = episode.name,
             video = activeVideo,
+            recovery = IdmOfflineVideoDownloader.RecoveryEpisode(donghua.source, episode.chapterNumber.toFloat()),
             fallbackVideos = fallbacks,
             quality = quality,
         )
@@ -251,6 +254,7 @@ class DonghuaPlayerViewModel(
                         donghuaTitle = donghua.title,
                         episodeName = ep.name,
                         video = video,
+                        recovery = IdmOfflineVideoDownloader.RecoveryEpisode(donghua.source, ep.chapterNumber.toFloat()),
                         fallbackVideos = vids.drop(1),
                         automatic = automatic,
                     )
@@ -266,6 +270,7 @@ class DonghuaPlayerViewModel(
         if (nextEp.mangaId != donghua.id) return false
         cancelNexusSearch()
         attemptedPlaybackFallback = false
+        refreshedEpisode = null
         val idx = episodeList.indexOfFirst { it.id == nextEp.id }
         val restoredVideos = _state.value.preloadedNextVideos.ifEmpty { listOf(nextVid) }
         val selectedIdx = restoredVideos.indexOfFirst {
@@ -323,7 +328,7 @@ class DonghuaPlayerViewModel(
                         connectionPreWarmer.putCachedVideos(nextEpisode.id, it)
                     }
             }
-            val nextVideo = resolvedList.firstOrNull()
+            val nextVideo = resolvedList.firstOrNull { !WebViewStreamSniffer.isLikelyEmbedOrPageUrl(it) }
             if (nextVideo != null) {
                 if (offlineNext == null && videoPrefs.nextEpisodePrebuffer.get()) {
                     videoCacheManager.prebufferNextEpisode(nextVideo, prebufferBytes = 24L * 1024L * 1024L)
@@ -343,7 +348,42 @@ class DonghuaPlayerViewModel(
         }
     }
 
+    private var refreshedEpisode: Long? = null
+    private var refreshJob: Job? = null
+
+    fun refreshExpiredStream(position: Long, onExhausted: () -> Unit): Boolean {
+        val snapshot = _state.value
+        val episode = snapshot.currentEpisode ?: return false
+        val manga = snapshot.donghua ?: return false
+        val old = snapshot.activeVideo ?: return false
+        if (!videoPrefs.nexusRecovery.get() || refreshedEpisode == episode.id ||
+            snapshot.isPlayingOffline || old.quality.startsWith("[") || WebViewStreamSniffer.isLikelyEmbedOrPageUrl(old)
+        ) return false
+        refreshedEpisode = episode.id
+        refreshJob = viewModelScope.launch(Dispatchers.Main) {
+            val refreshed = kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                withContext(Dispatchers.IO) { resolveVideosForEpisode(manga, episode) }
+            }.orEmpty()
+            val replacement = refreshed.firstOrNull {
+                it.providerId == old.providerId && it.quality == old.quality && it.streamKey != old.streamKey &&
+                    !WebViewStreamSniffer.isLikelyEmbedOrPageUrl(it)
+            }
+            val current = _state.value
+            if (current.currentEpisode?.id != episode.id || current.activeVideo != old) return@launch
+            if (replacement == null) {
+                onExhausted()
+                return@launch
+            }
+            val videos = current.videos.toMutableList()
+            videos[current.selectedVideoIndex] = replacement
+            connectionPreWarmer.putCachedVideos(episode.id, videos)
+            _state.update { it.copy(videos = videos, resumePositionMs = position, fallbackBannerMessage = "Stream refreshed") }
+        }
+        return true
+    }
+
     private fun cancelNexusSearch() {
+        refreshJob?.cancel()
         embedJob?.cancel()
         nexusJob?.cancel()
         crossExtensionJob?.cancel()
@@ -412,11 +452,7 @@ class DonghuaPlayerViewModel(
         val videos = _state.value.videos
         if (index in videos.indices) {
             embedJob?.cancel()
-            val chosen = videos[index]
-            if (WebViewStreamSniffer.isLikelyEmbedOrPageUrl(chosen)) {
-                sniffAndSelectEmbedVideo(index, preservePositionMs)
-                return
-            }
+            refreshJob?.cancel()
             _state.update {
                 it.copy(
                     selectedVideoIndex = index,
@@ -436,7 +472,13 @@ class DonghuaPlayerViewModel(
         val episodeId = snapshot.currentEpisode?.id
         embedJob?.cancel()
         embedJob = viewModelScope.launch(Dispatchers.IO) {
-            val sniffed = WebViewStreamSniffer.resolveEmbedVideo(context, candidate)
+            val sniffed = try {
+                WebViewStreamSniffer.resolveEmbedVideo(context, candidate)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
             currentCoroutineContext().ensureActive()
             if (sniffed != null) {
                 _state.update { st ->
@@ -482,6 +524,10 @@ class DonghuaPlayerViewModel(
         val snapshot = _state.value
         val donghua = snapshot.donghua ?: return
         val episode = snapshot.currentEpisode ?: return
+        if (!forceRetry && !videoPrefs.nexusRecovery.get()) {
+            onResult?.invoke(false, "Automatic recovery disabled")
+            return
+        }
         if (!forceRetry && attemptedPlaybackFallback) {
             onResult?.invoke(false, "Already searched other extensions")
             return
@@ -492,20 +538,28 @@ class DonghuaPlayerViewModel(
             _state.update { it.copy(isLoading = true, errorMessage = null) }
         }
         crossExtensionJob = viewModelScope.launch(Dispatchers.IO) {
-            val matches = nexus.findFallbackMirrors(
-                currentSourceId = donghua.source,
-                donghuaTitle = donghua.title,
-                episodeName = episode.name,
-                episodeNumber = episode.chapterNumber.toFloat(),
-            )
-            val fallbackVideos = matches.fallbackVideos()
+            val fallbackVideos = try {
+                kotlinx.coroutines.withTimeoutOrNull(20_000L) {
+                    nexus.findFallbackMirrors(
+                        currentSourceId = donghua.source,
+                        donghuaTitle = donghua.title,
+                        episodeName = episode.name,
+                        episodeNumber = episode.chapterNumber.toFloat(),
+                    ).fallbackVideos()
+                }.orEmpty()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
             if (fallbackVideos.isNotEmpty()) {
                 var firstSource = ""
                 var addedCount = 0
                 _state.update { st ->
                     if (st.currentEpisode?.id != episode.id) return@update st
-                    val existingKeys = st.videos.map { it.streamKey }.toSet()
-                    val fresh = fallbackVideos.filter { it.streamKey !in existingKeys }
+                    val fresh = fallbackVideos.freshMirrors(
+                        st.videos, TrackSelectorHelper.parseQualityHeight(st.activeVideo?.quality.orEmpty()),
+                    )
                     addedCount = fresh.size
                     if (fresh.isEmpty()) {
                         return@update if (forceRetry) {
@@ -563,6 +617,7 @@ class DonghuaPlayerViewModel(
     private suspend fun loadEpisode(donghua: Manga, episode: Chapter) {
         cancelNexusSearch()
         attemptedPlaybackFallback = false
+        refreshedEpisode = null
         val index = episodeList.indexOfFirst { it.id == episode.id }
         sessionStartMs = System.currentTimeMillis()
         prebufferedNextEpisodeId = null
@@ -606,7 +661,8 @@ class DonghuaPlayerViewModel(
         currentCoroutineContext().ensureActive()
         var finalVideos = resolvedVideos
         var fallbackNotice: String? = null
-        if (finalVideos.isEmpty() && offlineVideo == null) {
+        if (finalVideos.isEmpty() && offlineVideo == null && videoPrefs.nexusRecovery.get()) {
+            attemptedPlaybackFallback = true
             val crossMatches = nexus.findFallbackMirrors(
                 currentSourceId = donghua.source,
                 donghuaTitle = donghua.title,
@@ -627,8 +683,8 @@ class DonghuaPlayerViewModel(
                     videos = emptyList(),
                     isPlayingOffline = false,
                     fallbackBannerMessage = null,
-                    errorMessage = "No playable video stream found for ${episode.name}. " +
-                        "Add a local video file (.mp4/.mkv/.webm/.m3u8) or a donghua video extension.",
+                    errorMessage = "No working link was found for ${episode.name}. " +
+                        "The video may have been removed or the source may be temporarily unavailable.",
                 )
             }
         } else if (resolvedVideos.isEmpty() && finalVideos.isNotEmpty()) {
@@ -684,20 +740,7 @@ class DonghuaPlayerViewModel(
                     }
                 }
                 is VideoSource -> {
-                    val rawList = source.getVideoList(sChapter)
-                    if (rawList.isNotEmpty() && rawList.all { WebViewStreamSniffer.isLikelyEmbedOrPageUrl(it) }) {
-                        val firstSniffed = WebViewStreamSniffer.resolveEmbedVideo(context, rawList.first())
-                        if (firstSniffed != null) {
-                            listOf(firstSniffed) + rawList.drop(1)
-                        } else if (rawList.first().quality.contains("no direct stream", ignoreCase = true)) {
-                            // This extension returned an episode page, not a media URL.
-                            rawList.drop(1)
-                        } else {
-                            rawList
-                        }
-                    } else {
-                        rawList
-                    }
+                    source.getVideoList(sChapter)
                 }
                 else -> {
                     val headers = (source as? HttpSource)?.headers

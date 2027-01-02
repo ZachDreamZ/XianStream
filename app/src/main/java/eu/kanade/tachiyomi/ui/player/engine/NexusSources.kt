@@ -29,8 +29,24 @@ internal val Video.streamKey get() = (videoUrl ?: url) to headers
 // Try playable streams before asking a WebView to resolve a page. The sort is stable
 // so provider health and quality ordering are preserved within each group.
 internal fun List<NexusMatch>.fallbackVideos(): List<Video> = flatMap { it.videos }
-    .distinctBy { it.streamKey }
-    .sortedBy { WebViewStreamSniffer.isLikelyEmbedOrPageUrl(it) }
+    .freshMirrors(emptyList())
+
+private val dailyMotion = Regex("""^https?://(?:(?:www\.)?dailymotion\.com/(?:embed/)?video/|dai\.ly/)([a-zA-Z0-9]+)(?:[/?#_].*)?$""")
+
+internal val Video.providerId get() = dailyMotion.matchEntire(url)?.groupValues?.get(1)
+
+internal fun List<Video>.freshMirrors(existing: List<Video>, preferred: Int = 0): List<Video> {
+    val streams = existing.mapTo(mutableSetOf()) { it.streamKey }
+    val providers = existing.mapNotNullTo(mutableSetOf()) { it.providerId }
+    return sortedWith(
+        compareBy<Video> { WebViewStreamSniffer.isLikelyEmbedOrPageUrl(it) }
+            .thenByDescending { preferred > 0 && TrackSelectorHelper.parseQualityHeight(it.quality) == preferred },
+    ).filter { video ->
+        video.providerId !in providers && streams.add(video.streamKey)
+    }.distinctBy { video ->
+        video.providerId?.let { it to TrackSelectorHelper.parseQualityHeight(video.quality) } ?: video.streamKey
+    }
+}
 
 internal val Video.nexusSourceName: String
     get() = quality.substringAfter('[').substringBefore(']')
@@ -82,7 +98,7 @@ class NexusSources(manager: SourceManager, preferences: SourcePreferences) {
         val target = overrideNumber ?: CrossExtensionMirrorResolver.extractEpisodeNumber(episodeName, episodeNumber)
         val matches = search(currentSourceId, donghuaTitle) { (source, manga), start ->
             val update = source.getMangaUpdate(manga, emptyList(), fetchDetails = false, fetchChapters = true)
-            val chapter = update.chapters.firstOrNull { ch ->
+            val chapter = update.chapters.singleOrNull { ch ->
                 CrossExtensionMirrorResolver.matchesEpisode(target, episodeName, ch.chapter_number, ch.name)
             } ?: return@search null
             val videos = source.getVideoList(chapter)

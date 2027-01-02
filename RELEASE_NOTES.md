@@ -1,5 +1,14 @@
 # XianStream Release Notes
 
+## Older episodes and unavailable videos
+
+- The player now explains when a link is missing, removed, blocked, or slow to respond. You can retry or look for another source when available.
+- Playback can refresh an expired link and try backup sources while keeping your position and preferring the same quality. You can turn off automatic recovery in player settings.
+- Manual downloads can try alternate sources without silently changing the quality you selected.
+- Update your donghua extensions too. The latest versions skip known deleted videos and keep backup links for older episodes.
+
+---
+
 ## More reliable offline downloads
 
 - Anime4i, DonghuaKai, and DonghuaStream downloads can now reuse completed segments when Dailymotion refreshes its links for the same episode and quality.

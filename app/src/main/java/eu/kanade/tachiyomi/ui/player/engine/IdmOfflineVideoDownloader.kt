@@ -112,6 +112,7 @@ class IdmOfflineVideoDownloader(
     private val cacheManager: VideoCacheManager,
     private val preferences: VideoOptimizationPreferences,
     private val transferGuard: OfflineTransferGuard,
+    private val nexus: NexusSources,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<Long, Job>()
@@ -190,7 +191,8 @@ class IdmOfflineVideoDownloader(
     }
 
     suspend fun availableQualities(videos: List<Video>): List<Int> = coroutineScope {
-        val explicit = videos.mapNotNull { OfflineDownloadHelpers.sourceQuality(it.quality) }
+        val explicit = videos.filterNot { WebViewStreamSniffer.isLikelyEmbedOrPageUrl(it) }
+            .mapNotNull { OfflineDownloadHelpers.sourceQuality(it.quality) }
         val adaptive = videos.distinctBy { it.videoUrl ?: it.url }.filter {
             OkVideoMirror.embedId(it.videoUrl ?: it.url) != null ||
                 it.quality.contains("HLS", ignoreCase = true) ||
@@ -211,6 +213,8 @@ class IdmOfflineVideoDownloader(
         (explicit + adaptive).distinct().sortedDescending()
     }
 
+    data class RecoveryEpisode(val sourceId: Long, val number: Float)
+
     @Synchronized
     fun startDownload(
         episodeId: Long,
@@ -220,6 +224,7 @@ class IdmOfflineVideoDownloader(
         fallbackVideos: List<Video> = emptyList(),
         automatic: Boolean = false,
         quality: Int? = null,
+        recovery: RecoveryEpisode? = null,
     ) {
         if (activeJobs.containsKey(episodeId)) return
         if (isDownloaded(episodeId)) {
@@ -262,6 +267,7 @@ class IdmOfflineVideoDownloader(
                         videos = candidates,
                         automatic = automatic,
                         quality = quality,
+                        recovery = recovery,
                     )
                 } catch (_: CancellationException) {
                     // Status already updated to PAUSED inside downloadEpisodeBlocking
@@ -298,8 +304,9 @@ class IdmOfflineVideoDownloader(
         onProgress: (Int) -> Unit = {},
         automatic: Boolean = false,
         quality: Int? = null,
+        recovery: RecoveryEpisode? = null,
     ): File = episodeLocks.computeIfAbsent(episodeId) { Mutex() }.withLock {
-        downloadEpisodeLocked(episodeId, donghuaTitle, episodeName, videos, onProgress, automatic, quality)
+        downloadEpisodeLocked(episodeId, donghuaTitle, episodeName, videos, onProgress, automatic, quality, recovery)
     }
 
     private suspend fun downloadEpisodeLocked(
@@ -310,8 +317,10 @@ class IdmOfflineVideoDownloader(
         onProgress: (Int) -> Unit,
         automatic: Boolean,
         quality: Int?,
+        recovery: RecoveryEpisode?,
     ): File {
-        if (videos.isEmpty()) {
+        var searchPending = recovery != null && preferences.nexusRecovery.get() && !automatic
+        if (videos.isEmpty() && !searchPending) {
             throw IOException("No playable video stream available for $episodeName")
         }
         val existing = getDownloadedVideo(episodeId)
@@ -361,11 +370,22 @@ class IdmOfflineVideoDownloader(
             var lastError: Throwable? = null
             var outputFile: File? = null
             // Prefer a resolvable mirror over WebView-only pages (including deleted embeds).
-            for (candidate in videos.sortedBy {
+            val queue = videos.sortedBy {
                 WebViewStreamSniffer.isLikelyEmbedOrPageUrl(it) && OkVideoMirror.embedId(it.videoUrl ?: it.url) == null
-            }) {
+            }.toMutableList()
+            while (queue.isNotEmpty() || searchPending) {
                 currentCoroutineContext().ensureActive()
                 gate.checkNetwork()
+                if (queue.isEmpty()) {
+                    searchPending = false
+                    val target = recovery ?: break
+                    queue += nexus.findFallbackMirrors(target.sourceId, donghuaTitle, episodeName, target.number)
+                        .fallbackVideos().freshMirrors(videos, quality ?: 0)
+                    currentCoroutineContext().ensureActive()
+                    gate.checkNetwork()
+                    if (queue.isEmpty()) break
+                }
+                val candidate = queue.removeAt(0)
                 val sourceQuality = OfflineDownloadHelpers.sourceQuality(candidate.quality)
                 if (quality != null && sourceQuality != null && sourceQuality != quality) continue
                 val rawUrl = (candidate.videoUrl ?: candidate.url).trim()
@@ -394,10 +414,9 @@ class IdmOfflineVideoDownloader(
                     var resolvedHeaders = if (mirror == null) candidate.headers else null
                     if (mirror == null && WebViewStreamSniffer.isLikelyEmbedOrPageUrl(candidate)) {
                         val sniffed = WebViewStreamSniffer.sniffStream(context, rawUrl, candidate.headers)
-                        if (sniffed != null) {
-                            resolvedUrl = sniffed.streamUrl
-                            resolvedHeaders = sniffed.headers ?: candidate.headers
-                        }
+                            ?: throw IOException("Mirror did not return playable media")
+                        resolvedUrl = sniffed.streamUrl
+                        resolvedHeaders = sniffed.headers ?: candidate.headers
                     }
                     // Download sidecar subtitles in parallel first (best-effort)
                     downloadSubtitles(epDir, candidate.subtitleTracks, resolvedHeaders, gate)

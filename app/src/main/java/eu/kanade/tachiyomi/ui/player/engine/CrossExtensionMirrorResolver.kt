@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.player.engine
 import kotlin.math.abs
 
 object CrossExtensionMirrorResolver {
+    private val part = Regex("""\b(?:part|pt)\.?\s*0*(\d+)\b""", RegexOption.IGNORE_CASE)
     private val season = Regex("""\b(?:season\s*|s)0*(\d+)(?=\b|e\d)|\b0*(\d+)(?:st|nd|rd|th)\s+season\b""")
     private val year = Regex("""\b(?:19|20)\d{2}\b""")
     private val release = Regex("""\bep(?:isode)?\.?\s*\d+(?:\.\d+)?\b""")
@@ -22,9 +23,10 @@ object CrossExtensionMirrorResolver {
     fun normalizeSeriesTitle(title: String): String {
         val clean = title.lowercase().replace(annotations) { note ->
             val label = note.value
-            val tags = listOfNotNull(season.find(label)?.value, specials.find(label)?.value, year.find(label)?.value)
+            val tags = listOfNotNull(part.find(label)?.value, season.find(label)?.value, specials.find(label)?.value, year.find(label)?.value)
             tags.joinToString(" ", prefix = " ", postfix = " ")
-        }.replace(season) { match -> " season ${seasonNumber(match)} " }
+        }.replace(part) { " part " + it.groupValues[1] + " " }
+            .replace(season) { match -> " season ${seasonNumber(match)} " }
             .replace(release, " ")
         return clean.split(punctuation).filter { it.isNotBlank() && it !in noise }.joinToString(" ")
     }
@@ -33,6 +35,7 @@ object CrossExtensionMirrorResolver {
         val a = normalizeSeriesTitle(queryTitle)
         val b = normalizeSeriesTitle(candidateTitle)
         if (a.isBlank() || b.isBlank()) return 0.0
+        if (season.find(a)?.value != season.find(b)?.value || part.find(a)?.value != part.find(b)?.value) return 0.0
         if (a == b) return 1.0
         if (numbers.findAll(a).map { it.value }.toList() != numbers.findAll(b).map { it.value }.toList() ||
             specials.find(a)?.value != specials.find(b)?.value
@@ -66,6 +69,7 @@ object CrossExtensionMirrorResolver {
         val a = season.find(targetName.lowercase())?.let(::seasonNumber)
         val b = season.find(candidateName.lowercase())?.let(::seasonNumber)
         if (a != null && b != null && a != b) return false
+        if (part.find(targetName)?.groupValues?.get(1) != part.find(candidateName)?.groupValues?.get(1)) return false
         val candidate = extractEpisodeNumber(candidateName, candidateNumber)
         if (targetEpNum != null || candidate != null) {
             return targetEpNum != null && candidate != null && abs(targetEpNum - candidate) < 0.001f

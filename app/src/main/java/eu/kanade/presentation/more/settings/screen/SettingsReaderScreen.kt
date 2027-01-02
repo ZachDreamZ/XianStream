@@ -109,6 +109,11 @@ data object SettingsReaderScreen : SearchableSettings {
             title = "IDM Multi-Connection Accelerator",
             preferenceItems = listOf(
                 Preference.PreferenceItem.SwitchPreference(
+                    preference = prefs.nexusRecovery,
+                    title = "Automatic mirror recovery",
+                    subtitle = "Refresh expired streams and try matching episodes on other enabled extensions",
+                ),
+                Preference.PreferenceItem.SwitchPreference(
                     preference = prefs.idmTurboEnabled,
                     title = "Enable IDM Multi-Stream Engine",
                     subtitle = "Splits video streams and HLS segments across parallel HTTP connections " +

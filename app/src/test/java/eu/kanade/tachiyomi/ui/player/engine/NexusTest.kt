@@ -11,6 +11,23 @@ class NexusTest {
     private val resolver = CrossExtensionMirrorResolver
 
     @Test
+    fun `archive mirrors skip a shared provider even after the CDN token changes`() {
+        val old = Video("https://www.dailymotion.com/embed/video/x123", "720p", "https://cdn.test/old.m3u8")
+        val duplicate = old.copy(videoUrl = "https://cdn.test/new.m3u8")
+        val hd = Video("https://cdn.test/hd.mp4", "720p", null)
+        val full = Video("https://cdn.test/full.mp4", "1080p", null)
+        assertEquals(listOf(hd, full), listOf(duplicate, full, hd).freshMirrors(listOf(old), 720))
+        assertEquals(2, MirrorFailoverController.pickNextHealthyMirror(listOf(old, full, hd), 0, emptySet(), "403")?.nextIndex)
+    }
+
+    @Test
+    fun `archive matching keeps part and season distinct`() {
+        assertEquals(0.0, resolver.scoreTitleMatch("Renegade (Part 2)", "Renegade Season 2"))
+        assertEquals(0.0, resolver.scoreTitleMatch("Renegade (Part 2)", "Renegade (Part 1)"))
+        assertFalse(resolver.matchesEpisode(1f, "Part 1 Episode 1", 1f, "Part 2 Episode 1"))
+    }
+
+    @Test
     fun `same stream with a different required referer remains available`() {
         val first = Video("https://cdn.test/ep.m3u8", "[One] Auto", null)
         val second = first.copy(quality = "[Two] Auto", headers = Headers.headersOf("Referer", "https://two.test/"))
