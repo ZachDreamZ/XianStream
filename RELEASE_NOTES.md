@@ -1,5 +1,9 @@
 # XianStream Release Notes
 
+## Episode list readability
+
+- Episode numbers now appear first when a title repeats the series name. Long titles wrap instead of getting cut off.
+
 ## Older episodes and unavailable videos
 
 - The player now explains when a link is missing, removed, blocked, or slow to respond. You can retry or look for another source when available.
