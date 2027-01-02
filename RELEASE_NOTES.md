@@ -1,5 +1,12 @@
 # XianStream Release Notes
 
+## Complete removal of dormant telemetry & Firebase scaffolding
+
+- Removed the unused upstream `:telemetry` module, `app/google-services.json`, Firebase/Crashlytics Gradle plugins and library entries, `PrivacyPreferences`, and all dead telemetry UI/DI hooks so the repository and release builds contain zero telemetry scaffolding.
+- Retained `android.webkit.WebView.MetricsOptOut = true` and the local on-device player diagnostics HUD.
+
+---
+
 ## English subtitle default & readable track labels
 
 - Episodes with multiple subtitle tracks now default to English (preferring human English over auto-generated English) instead of defaulting to the first listed foreign language.
